@@ -1,0 +1,424 @@
+#!/usr/bin/env python3
+"""
+Options Data CLI Tool
+=====================
+Standalone tool to fetch US stock options data from Yahoo Finance.
+No Flask server required - can be called directly in automation tasks.
+
+Usage:
+  python options_cli.py --symbol SPY
+  python options_cli.py --symbols SPY,QQQ,AAPL,NVDA,TSLA
+  python options_cli.py --symbol SPY --expiry 1735689600
+  python options_cli.py --symbol SPY --raw
+
+Output: JSON to stdout with structured options summary.
+"""
+
+import argparse
+import json
+import sys
+import time
+import datetime
+from typing import Optional
+
+import requests
+
+# ── Constants ──────────────────────────────────────────────────────────────
+
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+)
+CRUMB_URL = "https://query2.finance.yahoo.com/v1/test/getcrumb"
+BASE_URL = "https://query2.finance.yahoo.com/v7/finance/options/"
+CONSENT_URL = "https://fc.yahoo.com"
+
+# Crumb cache (module-level, persists within a single process run)
+_session: Optional[requests.Session] = None
+_crumb: Optional[str] = None
+_crumb_ts: float = 0
+
+# ── Session & Crumb Management ─────────────────────────────────────────────
+
+
+def _get_session() -> requests.Session:
+    global _session
+    if _session is None:
+        _session = requests.Session()
+        _session.headers.update({"User-Agent": UA})
+    return _session
+
+
+def _get_crumb() -> Optional[str]:
+    """Obtain a Yahoo Finance crumb token with retry logic."""
+    global _crumb, _crumb_ts
+
+    # Reuse cached crumb if fresh (< 25 min)
+    if _crumb and (time.time() - _crumb_ts < 1500):
+        return _crumb
+
+    s = _get_session()
+    for attempt in range(3):
+        try:
+            # Step 1: visit consent page to get cookies
+            s.get(CONSENT_URL, timeout=10)
+            time.sleep(0.5)
+            # Step 2: fetch crumb
+            resp = s.get(CRUMB_URL, timeout=10)
+            if resp.status_code == 200 and resp.text.strip():
+                _crumb = resp.text.strip()
+                _crumb_ts = time.time()
+                return _crumb
+        except Exception:
+            pass
+        time.sleep(1.0 * (attempt + 1))
+
+    return None
+
+
+def _invalidate_crumb():
+    global _crumb, _crumb_ts
+    _crumb = None
+    _crumb_ts = 0
+
+
+# ── Data Fetching ──────────────────────────────────────────────────────────
+
+
+def fetch_raw_options(symbol: str, expiry: Optional[int] = None) -> dict:
+    """Fetch raw options chain JSON from Yahoo Finance."""
+    crumb = _get_crumb()
+    if not crumb:
+        return {"error": "Failed to obtain Yahoo Finance crumb token"}
+
+    s = _get_session()
+    params = {"crumb": crumb}
+    if expiry:
+        params["date"] = str(expiry)
+
+    for attempt in range(2):
+        try:
+            resp = s.get(BASE_URL + symbol.upper(), params=params, timeout=15)
+            if resp.status_code == 401 and "Invalid Crumb" in resp.text:
+                _invalidate_crumb()
+                crumb = _get_crumb()
+                if crumb:
+                    params["crumb"] = crumb
+                    continue
+                return {"error": "Crumb expired and refresh failed"}
+            if resp.status_code != 200:
+                return {
+                    "error": f"HTTP {resp.status_code}",
+                    "detail": resp.text[:300],
+                }
+            return resp.json()
+        except requests.exceptions.Timeout:
+            return {"error": "Request timed out"}
+        except Exception as e:
+            return {"error": str(e)}
+
+    return {"error": "Max retries exceeded"}
+
+
+# ── Parsing & Summarization ────────────────────────────────────────────────
+
+
+def _ts_to_date(ts: int) -> str:
+    """Convert Unix timestamp to YYYY-MM-DD string."""
+    try:
+        return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
+    except Exception:
+        return str(ts)
+
+
+def _parse_contract(c: dict, ctype: str) -> dict:
+    iv_raw = c.get("impliedVolatility", 0) or 0
+    return {
+        "type": ctype,
+        "strike": c.get("strike", 0),
+        "last_price": c.get("lastPrice", 0),
+        "bid": c.get("bid", 0),
+        "ask": c.get("ask", 0),
+        "change": round(c.get("change", 0) or 0, 2),
+        "pct_change": round(c.get("percentChange", 0) or 0, 2),
+        "volume": c.get("volume", 0) or 0,
+        "open_interest": c.get("openInterest", 0) or 0,
+        "iv": round(iv_raw * 100, 1) if iv_raw else 0,
+        "delta": round(c.get("delta", 0) or 0, 3),
+        "gamma": round(c.get("gamma", 0) or 0, 4),
+        "theta": round(c.get("theta", 0) or 0, 3),
+        "vega": round(c.get("vega", 0) or 0, 3),
+        "rho": round(c.get("rho", 0) or 0, 3),
+        "itm": c.get("inTheMoney", False),
+        "expiry": _ts_to_date(c.get("expiration", 0)),
+    }
+
+
+def _find_max(contracts: list, key: str) -> Optional[dict]:
+    """Find the contract with the maximum value for a given key."""
+    if not contracts:
+        return None
+    best = max(contracts, key=lambda c: c.get(key, 0) or 0)
+    if not best.get(key, 0):
+        return None
+    return best
+
+
+def parse_options(raw: dict) -> dict:
+    """Parse raw Yahoo Finance options response into structured data."""
+    if not raw or "optionChain" not in raw:
+        return {"error": "No optionChain in response"}
+    if "error" in raw:
+        return raw
+
+    chains = raw["optionChain"].get("result", [])
+    if not chains:
+        return {"error": "No results in optionChain"}
+
+    chain = chains[0]
+    quote = chain.get("quote", {})
+
+    # All expiration dates
+    all_expiries = chain.get("expirationDates", [])
+    expiry_labels = [_ts_to_date(ts) for ts in all_expiries]
+
+    # Current expiry's options
+    current_expiry_ts = chain.get("expirationDate", 0)
+    current_expiry_label = _ts_to_date(current_expiry_ts) if current_expiry_ts else ""
+
+    options_map = chain.get("options", [])
+    calls = []
+    puts = []
+
+    for opt in options_map:
+        for c in opt.get("calls", []):
+            calls.append(_parse_contract(c, "call"))
+        for p in opt.get("puts", []):
+            puts.append(_parse_contract(p, "put"))
+
+    return {
+        "underlying": {
+            "symbol": quote.get("symbol", ""),
+            "price": round(quote.get("regularMarketPrice", 0) or 0, 2),
+            "change": round(quote.get("regularMarketChange", 0) or 0, 2),
+            "change_pct": round(quote.get("regularMarketChangePercent", 0) or 0, 2),
+            "volume": quote.get("regularMarketVolume", 0) or 0,
+        },
+        "current_expiry": current_expiry_label,
+        "num_expiries": len(all_expiries),
+        "all_expiries": expiry_labels[:10],  # first 10 for brevity
+        "calls": calls,
+        "puts": puts,
+    }
+
+
+def summarize_options(parsed: dict) -> dict:
+    """Create a compact summary suitable for email/report consumption."""
+    if "error" in parsed:
+        return parsed
+
+    calls = parsed.get("calls", [])
+    puts = parsed.get("puts", [])
+    underlying = parsed.get("underlying", {})
+
+    total_call_vol = sum(c["volume"] for c in calls)
+    total_put_vol = sum(p["volume"] for p in puts)
+    total_call_oi = sum(c["open_interest"] for c in calls)
+    total_put_oi = sum(p["open_interest"] for p in puts)
+
+    # Average IV (weighted by volume, fallback to simple avg)
+    all_ivs = [c["iv"] for c in calls + puts if c["iv"] > 0]
+    if all_ivs:
+        avg_iv = round(sum(all_ivs) / len(all_ivs), 1)
+    else:
+        avg_iv = 0
+
+    # Put/Call ratio (by volume)
+    pc_ratio = round(total_put_vol / total_call_vol, 3) if total_call_vol > 0 else None
+
+    # Volume leaders
+    vol_call = _find_max(calls, "volume")
+    vol_put = _find_max(puts, "volume")
+
+    # Open interest leaders
+    oi_call = _find_max(calls, "open_interest")
+    oi_put = _find_max(puts, "open_interest")
+
+    # Highest IV contracts (filter out IV=0 which means no data)
+    iv_call = _find_max([c for c in calls if c["iv"] > 0], "iv")
+    iv_put = _find_max([p for p in puts if p["iv"] > 0], "iv")
+
+    # Abnormal high IV detection: IV > 2x average
+    abnormal_iv = []
+    threshold = avg_iv * 2 if avg_iv > 0 else 200
+    for c in calls + puts:
+        if c["iv"] > threshold and c["iv"] > 0:
+            abnormal_iv.append({
+                "type": c["type"],
+                "strike": c["strike"],
+                "iv": c["iv"],
+                "volume": c["volume"],
+                "open_interest": c["open_interest"],
+                "expiry": c["expiry"],
+            })
+    # Sort by IV descending, take top 5
+    abnormal_iv.sort(key=lambda x: x["iv"], reverse=True)
+    abnormal_iv = abnormal_iv[:5]
+
+    def _fmt_contract(c):
+        if not c:
+            return None
+        return {
+            "type": c["type"],
+            "strike": c["strike"],
+            "expiry": c["expiry"],
+            "volume": c["volume"],
+            "open_interest": c["open_interest"],
+            "iv": c["iv"],
+            "last_price": c["last_price"],
+        }
+
+    return {
+        "symbol": underlying.get("symbol", ""),
+        "underlying_price": underlying.get("price", 0),
+        "underlying_change_pct": underlying.get("change_pct", 0),
+        "current_expiry": parsed.get("current_expiry", ""),
+        "num_expiries": parsed.get("num_expiries", 0),
+        "num_calls": len(calls),
+        "num_puts": len(puts),
+        "total_call_volume": total_call_vol,
+        "total_put_volume": total_put_vol,
+        "total_call_oi": total_call_oi,
+        "total_put_oi": total_put_oi,
+        "total_volume": total_call_vol + total_put_vol,
+        "total_oi": total_call_oi + total_put_oi,
+        "put_call_ratio": pc_ratio,
+        "avg_iv": avg_iv,
+        "volume_leader_call": _fmt_contract(vol_call),
+        "volume_leader_put": _fmt_contract(vol_put),
+        "oi_leader_call": _fmt_contract(oi_call),
+        "oi_leader_put": _fmt_contract(oi_put),
+        "highest_iv_call": _fmt_contract(iv_call),
+        "highest_iv_put": _fmt_contract(iv_put),
+        "abnormal_high_iv": abnormal_iv,
+    }
+
+
+# ── Public API ─────────────────────────────────────────────────────────────
+
+
+def get_options_summary(symbol: str, expiry: Optional[int] = None) -> dict:
+    """
+    Fetch options data for a single symbol and return a summary.
+
+    Args:
+        symbol: Ticker symbol, e.g. "SPY", "AAPL"
+        expiry: Optional Unix timestamp for a specific expiration date
+
+    Returns:
+        dict with structured options summary, or {"error": "..."} on failure.
+    """
+    raw = fetch_raw_options(symbol, expiry)
+    if "error" in raw:
+        return {"symbol": symbol.upper(), "error": raw["error"]}
+    parsed = parse_options(raw)
+    if "error" in parsed:
+        return {"symbol": symbol.upper(), "error": parsed["error"]}
+    return summarize_options(parsed)
+
+
+def get_options_batch(symbols: list, expiry: Optional[int] = None) -> dict:
+    """
+    Fetch options summaries for multiple symbols.
+
+    Args:
+        symbols: List of ticker symbols
+        expiry: Optional Unix timestamp for specific expiration
+
+    Returns:
+        dict mapping symbol -> summary dict
+    """
+    results = {}
+    for i, sym in enumerate(symbols):
+        sym = sym.strip().upper()
+        if not sym:
+            continue
+        results[sym] = get_options_summary(sym, expiry)
+        # Rate limit: small delay between requests
+        if i < len(symbols) - 1:
+            time.sleep(0.8)
+    return results
+
+
+# ── CLI Entry Point ────────────────────────────────────────────────────────
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Fetch US stock options data from Yahoo Finance"
+    )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--symbol", type=str, help="Single ticker symbol (e.g. SPY)")
+    group.add_argument(
+        "--symbols",
+        type=str,
+        help="Comma-separated ticker symbols (e.g. SPY,QQQ,AAPL)",
+    )
+    parser.add_argument(
+        "--expiry",
+        type=int,
+        default=None,
+        help="Specific expiration date as Unix timestamp",
+    )
+    parser.add_argument(
+        "--raw",
+        action="store_true",
+        help="Output raw parsed data (all contracts) instead of summary",
+    )
+    parser.add_argument(
+        "--indent",
+        type=int,
+        default=2,
+        help="JSON indent level (default: 2, use 0 for compact)",
+    )
+
+    args = parser.parse_args()
+
+    indent = args.indent if args.indent > 0 else None
+
+    if args.symbol:
+        raw_data = fetch_raw_options(args.symbol, args.expiry)
+        if "error" in raw_data:
+            print(json.dumps({"symbol": args.symbol.upper(), "error": raw_data["error"]}, indent=indent))
+            sys.exit(1)
+
+        if args.raw:
+            parsed = parse_options(raw_data)
+            print(json.dumps(parsed, indent=indent, ensure_ascii=False))
+        else:
+            parsed = parse_options(raw_data)
+            if "error" in parsed:
+                print(json.dumps({"symbol": args.symbol.upper(), "error": parsed["error"]}, indent=indent))
+                sys.exit(1)
+            summary = summarize_options(parsed)
+            print(json.dumps(summary, indent=indent, ensure_ascii=False))
+    else:
+        symbols = [s.strip() for s in args.symbols.split(",") if s.strip()]
+        if args.raw:
+            results = {}
+            for i, sym in enumerate(symbols):
+                raw_data = fetch_raw_options(sym, args.expiry)
+                if "error" in raw_data:
+                    results[sym.upper()] = {"error": raw_data["error"]}
+                else:
+                    results[sym.upper()] = parse_options(raw_data)
+                if i < len(symbols) - 1:
+                    time.sleep(0.8)
+            print(json.dumps(results, indent=indent, ensure_ascii=False))
+        else:
+            results = get_options_batch(symbols, args.expiry)
+            print(json.dumps(results, indent=indent, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
