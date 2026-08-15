@@ -5,6 +5,7 @@ version: 1.0.0
 display_name: "美股期权数据查询"
 display_name_en: "US Options Data Fetcher"
 agent_created: true
+repository: https://github.com/chenyuan99/us-options-data
 ---
 
 # US Options Data Fetcher
