@@ -1,0 +1,4 @@
+interface:
+  display_name: "US Options Data"
+  short_description: "Fetch and interpret US options-chain data"
+  default_prompt: "Use $us-options-data to fetch and summarize the latest SPY options chain."

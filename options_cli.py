@@ -19,6 +19,7 @@ import json
 import sys
 import time
 import datetime
+import random
 from typing import Optional
 
 import requests
@@ -32,6 +33,9 @@ UA = (
 CRUMB_URL = "https://query2.finance.yahoo.com/v1/test/getcrumb"
 BASE_URL = "https://query2.finance.yahoo.com/v7/finance/options/"
 CONSENT_URL = "https://fc.yahoo.com"
+DEFAULT_TIMEOUT = 15.0
+MAX_ATTEMPTS = 3
+RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 # Crumb cache (module-level, persists within a single process run)
 _session: Optional[requests.Session] = None
@@ -49,7 +53,7 @@ def _get_session() -> requests.Session:
     return _session
 
 
-def _get_crumb() -> Optional[str]:
+def _get_crumb(timeout: float = DEFAULT_TIMEOUT) -> Optional[str]:
     """Obtain a Yahoo Finance crumb token with retry logic."""
     global _crumb, _crumb_ts
 
@@ -61,11 +65,10 @@ def _get_crumb() -> Optional[str]:
     for attempt in range(3):
         try:
             # Step 1: visit consent page to get cookies
-            s.get(CONSENT_URL, timeout=10)
-            time.sleep(0.5)
+            s.get(CONSENT_URL, timeout=timeout)
             # Step 2: fetch crumb
-            resp = s.get(CRUMB_URL, timeout=10)
-            if resp.status_code == 200 and resp.text.strip():
+            resp = s.get(CRUMB_URL, timeout=timeout)
+            if resp.status_code == 200 and resp.text.strip() and "<" not in resp.text:
                 _crumb = resp.text.strip()
                 _crumb_ts = time.time()
                 return _crumb
@@ -85,39 +88,71 @@ def _invalidate_crumb():
 # ── Data Fetching ──────────────────────────────────────────────────────────
 
 
-def fetch_raw_options(symbol: str, expiry: Optional[int] = None) -> dict:
+def _error(code: str, message: str, *, retryable: bool = False, detail: str = "") -> dict:
+    result = {"error": message, "error_code": code, "retryable": retryable}
+    if detail:
+        result["detail"] = detail
+    return result
+
+
+def _retry_delay(attempt: int) -> float:
+    """Return bounded exponential backoff with jitter."""
+    return min(4.0, 0.5 * (2 ** attempt)) + random.uniform(0, 0.2)
+
+
+def fetch_raw_options(
+    symbol: str,
+    expiry: Optional[int] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+) -> dict:
     """Fetch raw options chain JSON from Yahoo Finance."""
-    crumb = _get_crumb()
+    crumb = _get_crumb(timeout)
     if not crumb:
-        return {"error": "Failed to obtain Yahoo Finance crumb token"}
+        return _error("auth_failed", "Failed to obtain Yahoo Finance crumb token", retryable=True)
 
     s = _get_session()
     params = {"crumb": crumb}
     if expiry:
         params["date"] = str(expiry)
 
-    for attempt in range(2):
+    for attempt in range(MAX_ATTEMPTS):
         try:
-            resp = s.get(BASE_URL + symbol.upper(), params=params, timeout=15)
+            resp = s.get(BASE_URL + symbol.upper(), params=params, timeout=timeout)
             if resp.status_code == 401 and "Invalid Crumb" in resp.text:
                 _invalidate_crumb()
-                crumb = _get_crumb()
+                crumb = _get_crumb(timeout)
                 if crumb:
                     params["crumb"] = crumb
                     continue
-                return {"error": "Crumb expired and refresh failed"}
+                return _error("auth_failed", "Crumb expired and refresh failed", retryable=True)
+            if resp.status_code in RETRYABLE_STATUS_CODES:
+                if attempt < MAX_ATTEMPTS - 1:
+                    time.sleep(_retry_delay(attempt))
+                    continue
+                return _error(
+                    "rate_limited" if resp.status_code == 429 else "upstream_unavailable",
+                    f"Yahoo Finance returned HTTP {resp.status_code}",
+                    retryable=True,
+                    detail=resp.text[:300],
+                )
             if resp.status_code != 200:
-                return {
-                    "error": f"HTTP {resp.status_code}",
-                    "detail": resp.text[:300],
-                }
-            return resp.json()
+                return _error("http_error", f"Yahoo Finance returned HTTP {resp.status_code}", detail=resp.text[:300])
+            try:
+                return resp.json()
+            except requests.exceptions.JSONDecodeError:
+                return _error("invalid_response", "Yahoo Finance returned invalid JSON", retryable=True, detail=resp.text[:300])
         except requests.exceptions.Timeout:
-            return {"error": "Request timed out"}
-        except Exception as e:
-            return {"error": str(e)}
+            if attempt < MAX_ATTEMPTS - 1:
+                time.sleep(_retry_delay(attempt))
+                continue
+            return _error("timeout", "Request timed out", retryable=True)
+        except requests.exceptions.RequestException as exc:
+            if attempt < MAX_ATTEMPTS - 1:
+                time.sleep(_retry_delay(attempt))
+                continue
+            return _error("network_error", "Network request failed", retryable=True, detail=str(exc))
 
-    return {"error": "Max retries exceeded"}
+    return _error("max_retries", "Maximum retries exceeded", retryable=True)
 
 
 # ── Parsing & Summarization ────────────────────────────────────────────────
@@ -129,6 +164,28 @@ def _ts_to_date(ts: int) -> str:
         return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%d")
     except Exception:
         return str(ts)
+
+
+def _ts_to_iso(ts: int) -> Optional[str]:
+    try:
+        return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _parse_expiry(value: Optional[str]) -> Optional[int]:
+    """Accept a Unix timestamp or an ISO date and return a UTC timestamp."""
+    if value is None:
+        return None
+    value = value.strip()
+    try:
+        return int(value)
+    except ValueError:
+        try:
+            parsed = datetime.date.fromisoformat(value)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError("expiry must be YYYY-MM-DD or a Unix timestamp") from exc
+        return int(datetime.datetime.combine(parsed, datetime.time(), tzinfo=datetime.timezone.utc).timestamp())
 
 
 def _parse_contract(c: dict, ctype: str) -> dict:
@@ -166,14 +223,18 @@ def _find_max(contracts: list, key: str) -> Optional[dict]:
 
 def parse_options(raw: dict) -> dict:
     """Parse raw Yahoo Finance options response into structured data."""
-    if not raw or "optionChain" not in raw:
-        return {"error": "No optionChain in response"}
+    if not raw:
+        return _error("invalid_response", "Empty response")
     if "error" in raw:
         return raw
+    if "optionChain" not in raw:
+        return _error("invalid_response", "No optionChain in response")
 
     chains = raw["optionChain"].get("result", [])
     if not chains:
-        return {"error": "No results in optionChain"}
+        upstream_error = raw["optionChain"].get("error") or {}
+        message = upstream_error.get("description") or "No results in optionChain"
+        return _error("symbol_or_expiry_not_found", message)
 
     chain = chains[0]
     quote = chain.get("quote", {})
@@ -183,10 +244,16 @@ def parse_options(raw: dict) -> dict:
     expiry_labels = [_ts_to_date(ts) for ts in all_expiries]
 
     # Current expiry's options
+    options_map = chain.get("options", [])
     current_expiry_ts = chain.get("expirationDate", 0)
+    if not current_expiry_ts and options_map:
+        current_expiry_ts = options_map[0].get("expirationDate", 0)
+        if not current_expiry_ts:
+            contracts = options_map[0].get("calls", []) or options_map[0].get("puts", [])
+            if contracts:
+                current_expiry_ts = contracts[0].get("expiration", 0)
     current_expiry_label = _ts_to_date(current_expiry_ts) if current_expiry_ts else ""
 
-    options_map = chain.get("options", [])
     calls = []
     puts = []
 
@@ -203,6 +270,7 @@ def parse_options(raw: dict) -> dict:
             "change": round(quote.get("regularMarketChange", 0) or 0, 2),
             "change_pct": round(quote.get("regularMarketChangePercent", 0) or 0, 2),
             "volume": quote.get("regularMarketVolume", 0) or 0,
+            "market_time_utc": _ts_to_iso(quote.get("regularMarketTime", 0)),
         },
         "current_expiry": current_expiry_label,
         "num_expiries": len(all_expiries),
@@ -226,7 +294,7 @@ def summarize_options(parsed: dict) -> dict:
     total_call_oi = sum(c["open_interest"] for c in calls)
     total_put_oi = sum(p["open_interest"] for p in puts)
 
-    # Average IV (weighted by volume, fallback to simple avg)
+    # Average IV across contracts with a positive reported IV.
     all_ivs = [c["iv"] for c in calls + puts if c["iv"] > 0]
     if all_ivs:
         avg_iv = round(sum(all_ivs) / len(all_ivs), 1)
@@ -280,6 +348,9 @@ def summarize_options(parsed: dict) -> dict:
 
     return {
         "symbol": underlying.get("symbol", ""),
+        "fetched_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "underlying_market_time_utc": underlying.get("market_time_utc"),
+        "data_source": "Yahoo Finance",
         "underlying_price": underlying.get("price", 0),
         "underlying_change_pct": underlying.get("change_pct", 0),
         "current_expiry": parsed.get("current_expiry", ""),
@@ -307,7 +378,7 @@ def summarize_options(parsed: dict) -> dict:
 # ── Public API ─────────────────────────────────────────────────────────────
 
 
-def get_options_summary(symbol: str, expiry: Optional[int] = None) -> dict:
+def get_options_summary(symbol: str, expiry: Optional[int] = None, timeout: float = DEFAULT_TIMEOUT) -> dict:
     """
     Fetch options data for a single symbol and return a summary.
 
@@ -318,16 +389,21 @@ def get_options_summary(symbol: str, expiry: Optional[int] = None) -> dict:
     Returns:
         dict with structured options summary, or {"error": "..."} on failure.
     """
-    raw = fetch_raw_options(symbol, expiry)
+    raw = fetch_raw_options(symbol, expiry, timeout)
     if "error" in raw:
-        return {"symbol": symbol.upper(), "error": raw["error"]}
+        return {"symbol": symbol.upper(), **raw}
     parsed = parse_options(raw)
     if "error" in parsed:
-        return {"symbol": symbol.upper(), "error": parsed["error"]}
+        return {"symbol": symbol.upper(), **parsed}
     return summarize_options(parsed)
 
 
-def get_options_batch(symbols: list, expiry: Optional[int] = None) -> dict:
+def get_options_batch(
+    symbols: list,
+    expiry: Optional[int] = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    delay: float = 0.8,
+) -> dict:
     """
     Fetch options summaries for multiple symbols.
 
@@ -343,10 +419,10 @@ def get_options_batch(symbols: list, expiry: Optional[int] = None) -> dict:
         sym = sym.strip().upper()
         if not sym:
             continue
-        results[sym] = get_options_summary(sym, expiry)
+        results[sym] = get_options_summary(sym, expiry, timeout)
         # Rate limit: small delay between requests
         if i < len(symbols) - 1:
-            time.sleep(0.8)
+            time.sleep(delay)
     return results
 
 
@@ -366,14 +442,26 @@ def main():
     )
     parser.add_argument(
         "--expiry",
-        type=int,
+        type=_parse_expiry,
         default=None,
-        help="Specific expiration date as Unix timestamp",
+        help="Specific expiration date as YYYY-MM-DD or Unix timestamp",
     )
     parser.add_argument(
         "--raw",
         action="store_true",
         help="Output raw parsed data (all contracts) instead of summary",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT,
+        help=f"Per-request timeout in seconds (default: {DEFAULT_TIMEOUT:g})",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0.8,
+        help="Delay between batch symbols in seconds (default: 0.8)",
     )
     parser.add_argument(
         "--indent",
@@ -384,12 +472,15 @@ def main():
 
     args = parser.parse_args()
 
+    if args.timeout <= 0 or args.delay < 0:
+        parser.error("--timeout must be positive and --delay cannot be negative")
+
     indent = args.indent if args.indent > 0 else None
 
     if args.symbol:
-        raw_data = fetch_raw_options(args.symbol, args.expiry)
+        raw_data = fetch_raw_options(args.symbol, args.expiry, args.timeout)
         if "error" in raw_data:
-            print(json.dumps({"symbol": args.symbol.upper(), "error": raw_data["error"]}, indent=indent))
+            print(json.dumps({"symbol": args.symbol.upper(), **raw_data}, indent=indent))
             sys.exit(1)
 
         if args.raw:
@@ -407,17 +498,19 @@ def main():
         if args.raw:
             results = {}
             for i, sym in enumerate(symbols):
-                raw_data = fetch_raw_options(sym, args.expiry)
+                raw_data = fetch_raw_options(sym, args.expiry, args.timeout)
                 if "error" in raw_data:
-                    results[sym.upper()] = {"error": raw_data["error"]}
+                    results[sym.upper()] = raw_data
                 else:
                     results[sym.upper()] = parse_options(raw_data)
                 if i < len(symbols) - 1:
-                    time.sleep(0.8)
+                    time.sleep(args.delay)
             print(json.dumps(results, indent=indent, ensure_ascii=False))
         else:
-            results = get_options_batch(symbols, args.expiry)
+            results = get_options_batch(symbols, args.expiry, args.timeout, args.delay)
             print(json.dumps(results, indent=indent, ensure_ascii=False))
+        if results and all("error" in result for result in results.values()):
+            sys.exit(1)
 
 
 if __name__ == "__main__":

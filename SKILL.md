@@ -1,116 +1,41 @@
 ---
 name: us-options-data
-description: 美股期权数据查询工具。通过 Yahoo Finance API 获取期权链数据，输出结构化 JSON 摘要，包含 Put/Call Ratio、总成交量/未平仓量、平均隐含波动率、成交量/未平仓量最大的合约、异常高 IV 合约等。无需启动 Flask 服务器，直接命令行调用。适用于美股日报自动化、期权市场分析等场景。
-version: 1.0.0
-display_name: "美股期权数据查询"
-display_name_en: "US Options Data Fetcher"
-agent_created: true
-repository: https://github.com/chenyuan99/us-options-data
+description: Fetch current US equity and ETF options chains from Yahoo Finance and return structured JSON summaries or contract-level data. Use when Codex needs option volume, open interest, put/call ratios, implied volatility, expiration selection, liquidity checks, or options-market context for one or more US tickers. Do not present the unofficial Yahoo Finance feed as guaranteed real-time or use it as the sole source for trading decisions.
 ---
 
-# US Options Data Fetcher
+# US Options Data
 
-## 概述
+Use the bundled `options_cli.py` script. Resolve its path relative to this file and invoke it with the active Python interpreter; never assume a user-specific Python or skill-installation path.
 
-独立 CLI 工具，直接从 Yahoo Finance 获取美股期权链数据并输出结构化 JSON 摘要。无需 Flask 服务器，可在自动化任务中直接调用。
+## Workflow
 
-## 调用方式
+1. Confirm the requested ticker symbols and expiration. If no expiration is given, use the nearest expiration returned by Yahoo Finance.
+2. Run one command:
 
-```bash
-# 单个标的
-"C:/Users/cheny/.workbuddy/binaries/python/versions/3.13.12/python.exe" "C:/Users/cheny/.workbuddy/skills/us-options-data/options_cli.py" --symbol SPY
+   ```bash
+   python options_cli.py --symbol SPY
+   python options_cli.py --symbols SPY,QQQ,AAPL --delay 1
+   python options_cli.py --symbol SPY --expiry 2026-09-18
+   python options_cli.py --symbol SPY --raw
+   ```
 
-# 多个标的（批量模式，自动限速）
-"C:/Users/cheny/.workbuddy/binaries/python/versions/3.13.12/python.exe" "C:/Users/cheny/.workbuddy/skills/us-options-data/options_cli.py" --symbols SPY,QQQ,AAPL,NVDA,TSLA
+3. Inspect the JSON for `error`, `error_code`, and `retryable` before analyzing it. Retry a retryable error once with a larger `--timeout`; do not loop indefinitely.
+4. Check `fetched_at_utc`, the requested `current_expiry`, and whether volume/open-interest values are nonzero before drawing conclusions.
+5. State the expiration and retrieval time in the answer. Label Yahoo Finance as the source and note that it is an unofficial, best-effort feed.
 
-# 指定到期日（Unix 时间戳）
-"C:/Users/cheny/.workbuddy/binaries/python/versions/3.13.12/python.exe" "C:/Users/cheny/.workbuddy/skills/us-options-data/options_cli.py" --symbol SPY --expiry 1735689600
+## Interpretation guardrails
 
-# 输出原始完整合约数据（不做摘要）
-"C:/Users/cheny/.workbuddy/binaries/python/versions/3.13.12/python.exe" "C:/Users/cheny/.workbuddy/skills/us-options-data/options_cli.py" --symbol SPY --raw
-```
+- Treat `put_call_ratio` as same-chain volume ratio, not a universal sentiment signal. Compare it with the symbol's own history when available.
+- Treat `avg_iv` as a simple cross-contract average. It is not an index-like volatility measure and can be distorted by illiquid or far-out-of-the-money contracts.
+- Treat `abnormal_high_iv` as a screening list, not proof of unusual informed activity. Check volume, open interest, bid/ask spread, moneyness, and corporate events.
+- Do not claim data is live. Yahoo may return delayed or stale quote and contract fields, especially outside market hours.
+- Do not infer Greeks are available: Yahoo usually omits them, so zero values can mean unavailable rather than true zero.
 
-## 依赖
+## Failure handling
 
-- Python 3.12+（使用 WorkBuddy 管理 Python: `C:/Users/cheny/.workbuddy/binaries/python/versions/3.13.12/python.exe`）
-- `requests` 库（已预装）
-- 网络连接（需访问 Yahoo Finance API）
+- For `rate_limited`, `upstream_unavailable`, `timeout`, or `network_error`, retry once after a short delay and increase `--timeout` if appropriate.
+- For `symbol_or_expiry_not_found`, verify the ticker and ensure the expiration is one Yahoo lists for that symbol.
+- For `auth_failed` or repeated upstream failures, report that the source is unavailable; do not fabricate or silently substitute values.
+- In batch mode, preserve successful symbols and identify failed symbols separately.
 
-## 输出格式
-
-### 摘要模式（默认）
-
-输出 JSON，每个标的包含以下字段：
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `symbol` | string | 标的代码 |
-| `underlying_price` | float | 标的最新价格 |
-| `underlying_change_pct` | float | 标的涨跌幅(%) |
-| `current_expiry` | string | 当前到期日(YYYY-MM-DD) |
-| `num_expiries` | int | 可用到期日数量 |
-| `num_calls` / `num_puts` | int | 看涨/看跌合约数量 |
-| `total_call_volume` / `total_put_volume` | int | 看涨/看跌总成交量 |
-| `total_call_oi` / `total_put_oi` | int | 看涨/看跌总未平仓量 |
-| `total_volume` / `total_oi` | int | 总成交量 / 总未平仓量 |
-| `put_call_ratio` | float \| null | 看跌/看涨比率(put vol / call vol) |
-| `avg_iv` | float | 平均隐含波动率(%) |
-| `volume_leader_call` / `volume_leader_put` | object | 成交量最大的看涨/看跌合约 |
-| `oi_leader_call` / `oi_leader_put` | object | 未平仓量最大的看涨/看跌合约 |
-| `highest_iv_call` / `highest_iv_put` | object | IV最高的看涨/看跌合约 |
-| `abnormal_high_iv` | array | 异常高IV合约列表(IV > 2x平均，最多5条) |
-
-### 合约对象格式
-
-```json
-{
-  "type": "call",
-  "strike": 777.0,
-  "expiry": "2026-08-17",
-  "volume": 107271,
-  "open_interest": 2098,
-  "iv": 4.8,
-  "last_price": 1.04
-}
-```
-
-### 批量模式输出
-
-```json
-{
-  "SPY": { ...摘要... },
-  "QQQ": { ...摘要... },
-  "AAPL": { ...摘要... }
-}
-```
-
-## 错误处理
-
-- 如果 Yahoo Finance 认证失败，返回 `{"symbol": "SPY", "error": "Failed to obtain Yahoo Finance crumb token"}`
-- 如果标的不存在，返回 `{"symbol": "XXX", "error": "No results in optionChain"}`
-- CLI 退出码：成功=0，失败=1
-
-## 使用场景
-
-1. **美股日报自动化**：获取 SPY/QQQ/AAPL/NVDA/TSLA 期权摘要，用于邮件中的期权市场速览部分
-2. **期权市场分析**：检查 Put/Call Ratio 判断市场情绪，查看异常高IV合约
-3. **流动性检查**：通过总成交量和未平仓量评估期权市场活跃度
-
-## Put/Call Ratio 解读
-
-- **< 0.7**：偏多情绪（看涨期权交易活跃）
-- **0.7 - 1.0**：中性
-- **> 1.0**：偏空情绪（看跌期权交易活跃）
-- **> 1.5**：可能过度恐慌，反向指标
-
-## 注意事项
-
-- Yahoo Finance 返回的是**最近到期日**的期权链数据（默认）
-- 周末/节假日获取的是上一个交易日的数据
-- 批量模式下自动在请求间添加 0.8 秒延迟，避免被限流
-- crumb token 缓存 25 分钟，过期自动刷新
-- 深度虚值合约的 IV 可能异常高（如 >200%），这是正常现象，不代表市场预期
-
-## 参考文档
-
-- [output-fields.md](./references/output-fields.md) — 完整输出字段说明与示例
+Read [references/output-fields.md](references/output-fields.md) only when exact field definitions or schema details are needed.

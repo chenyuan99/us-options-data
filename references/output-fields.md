@@ -7,6 +7,9 @@
 ```json
 {
   "symbol": "SPY",
+  "fetched_at_utc": "2026-08-25T14:30:00Z",
+  "underlying_market_time_utc": "2026-08-25T20:00:00Z",
+  "data_source": "Yahoo Finance",
   "underlying_price": 776.34,
   "underlying_change_pct": -0.2,
   "current_expiry": "2026-08-17",
@@ -97,6 +100,9 @@
 | `symbol` | 标的代码，如 SPY、AAPL |
 | `underlying_price` | 标的最新价格 |
 | `underlying_change_pct` | 标的当日涨跌幅(%) |
+| `fetched_at_utc` | 工具完成摘要计算的 UTC 时间；用于判断结果新鲜度 |
+| `underlying_market_time_utc` | Yahoo 返回的标的行情时间；缺失时为 `null` |
+| `data_source` | 当前固定为 `Yahoo Finance` |
 
 ### expiry (到期日)
 
@@ -128,6 +134,11 @@
 - 所有 IV > 0 的合约的简单平均值
 - 单位：百分比(%)
 - 深度虚值合约的极端 IV 会拉高平均值
+- 该值不是 ATM IV、期限结构指标或 VIX 类指标
+
+## 错误对象
+
+失败时会返回 `error`、稳定的 `error_code` 和 `retryable`。部分错误还包含截断后的 `detail`。批量模式中每个标的独立返回成功结果或错误对象。
 
 ### Leader 合约
 

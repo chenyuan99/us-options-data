@@ -1,6 +1,6 @@
 # US Options Data Fetcher
 
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
 直接从 [Yahoo Finance](https://finance.yahoo.com/) 获取美股期权链数据，输出结构化 JSON 摘要的独立 CLI 工具。
 
@@ -22,10 +22,10 @@ git clone https://github.com/chenyuan99/us-options-data.git
 cd us-options-data
 ```
 
-依赖：
+依赖：Python 3.9+ 和 `requests`。推荐安装开发与测试依赖：
 
 ```bash
-pip install requests
+python -m pip install -e ".[test]"
 ```
 
 ## 用法
@@ -42,10 +42,10 @@ python options_cli.py --symbol SPY
 python options_cli.py --symbols SPY,QQQ,AAPL,NVDA,TSLA
 ```
 
-### 指定到期日（Unix 时间戳）
+### 指定到期日（ISO 日期或 Unix 时间戳）
 
 ```bash
-python options_cli.py --symbol SPY --expiry 1735689600
+python options_cli.py --symbol SPY --expiry 2025-01-01
 ```
 
 ### 输出原始完整期权链
@@ -54,11 +54,22 @@ python options_cli.py --symbol SPY --expiry 1735689600
 python options_cli.py --symbol SPY --raw
 ```
 
+### 网络和批量控制
+
+```bash
+python options_cli.py --symbols SPY,QQQ,AAPL --timeout 30 --delay 1
+```
+
+`--timeout` 控制每次网络请求的超时秒数；`--delay` 控制批量标的之间的间隔。
+
 ## 输出示例
 
 ```json
 {
   "symbol": "SPY",
+  "fetched_at_utc": "2026-08-25T14:30:00Z",
+  "underlying_market_time_utc": "2026-08-25T20:00:00Z",
+  "data_source": "Yahoo Finance",
   "underlying_price": 776.34,
   "underlying_change_pct": -0.2,
   "current_expiry": "2026-08-17",
@@ -99,7 +110,10 @@ python options_cli.py --symbol SPY --raw
 ```
 us-options-data/
 ├── options_cli.py      # 主 CLI 工具
-├── SKILL.md            # WorkBuddy Skill 元数据
+├── SKILL.md            # Codex Skill 定义
+├── agents/openai.yaml  # Codex UI 元数据
+├── pyproject.toml      # 依赖与测试配置
+├── tests/              # 无网络单元测试
 ├── README.md           # 本文件
 └── references/
     └── output-fields.md
@@ -113,7 +127,13 @@ us-options-data/
 
 ## 免责声明
 
-数据来源于 Yahoo Finance，仅供学习与参考，不构成投资建议。
+数据来源于 Yahoo Finance 的非官方接口，可能延迟、缺失或临时不可用。请核对 `fetched_at_utc` 和到期日；数据仅供学习与参考，不构成投资建议，也不应作为唯一交易依据。
+
+## 测试
+
+```bash
+python -m pytest
+```
 
 ## License
 
