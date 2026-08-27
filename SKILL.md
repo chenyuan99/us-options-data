@@ -1,11 +1,21 @@
 ---
 name: us-options-data
-description: Fetch current US equity and ETF options chains from Yahoo Finance and return structured JSON summaries or contract-level data. Use when Codex needs option volume, open interest, put/call ratios, implied volatility, expiration selection, liquidity checks, or options-market context for one or more US tickers. Do not present the unofficial Yahoo Finance feed as guaranteed real-time or use it as the sole source for trading decisions.
+slug: us-options-data
+display_name: "美股期权数据查询"
+display_name_en: "US Options Data Fetcher"
+description: Fetch current US equity and ETF options chains and the fresh VIX index from Yahoo Finance and return structured JSON summaries or contract-level data. Use when the agent needs option volume, open interest, put/call ratios, implied volatility, expiration selection, liquidity checks, the VIX fear index, or options-market context for one or more US tickers. Do not present the unofficial Yahoo Finance feed as guaranteed real-time or use it as the sole source for trading decisions.
+summary: Fetch US options chains and fresh VIX from Yahoo Finance as structured JSON (put/call ratio, volume/OI, avg IV, abnormal-IV contracts, VIX quote).
+version: 1.1.0
+tags: [美股, 期权, VIX, Yahoo Finance, 数据分析]
+license: MIT
+homepage: https://github.com/chenyuan99/us-options-data
+repository: https://github.com/chenyuan99/us-options-data
+agent_created: true
 ---
 
 # US Options Data
 
-Use the bundled `options_cli.py` script. Resolve its path relative to this file and invoke it with the active Python interpreter; never assume a user-specific Python or skill-installation path.
+Use the bundled `options_cli.py` script for option chains and `fetch_vix.py` for the fresh VIX index. Resolve script paths relative to this file and invoke them with the active Python interpreter; never assume a user-specific Python or skill-installation path.
 
 ## Workflow
 
@@ -17,11 +27,36 @@ Use the bundled `options_cli.py` script. Resolve its path relative to this file 
    python options_cli.py --symbols SPY,QQQ,AAPL --delay 1
    python options_cli.py --symbol SPY --expiry 2026-09-18
    python options_cli.py --symbol SPY --raw
+   python fetch_vix.py            # JSON output
+   python fetch_vix.py --compact # single-line summary
    ```
 
 3. Inspect the JSON for `error`, `error_code`, and `retryable` before analyzing it. Retry a retryable error once with a larger `--timeout`; do not loop indefinitely.
 4. Check `fetched_at_utc`, the requested `current_expiry`, and whether volume/open-interest values are nonzero before drawing conclusions.
 5. State the expiration and retrieval time in the answer. Label Yahoo Finance as the source and note that it is an unofficial, best-effort feed.
+
+## fetch_vix.py — fresh VIX index
+
+Fetches real-time `^VIX` (price, prev close, change, change %, market time, and the last 6 daily closes) via the Yahoo Finance chart API. Pure stdlib (`urllib`/`ssl`/`json`); no third-party dependencies.
+
+Output fields:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `price` | float | Latest VIX value |
+| `prev_close` | float | Previous close (from the daily series) |
+| `change` / `change_pct` | float | Change / change percent |
+| `market_time` | string | Data timestamp (UTC) |
+| `recent_closes` | array | Last 6 daily closes |
+
+Interpretation reference:
+
+- **< 15**: calm market, high risk appetite
+- **15–20**: normal range
+- **20–30**: elevated volatility, watch for pullbacks
+- **> 30**: panic territory, often accompanies sharp selloffs
+
+> Prefer this script over quote-MCP `usVIX` codes (e.g. Tencent westock's VIX feed has long returned stale timestamps in practice).
 
 ## Interpretation guardrails
 
@@ -37,5 +72,6 @@ Use the bundled `options_cli.py` script. Resolve its path relative to this file 
 - For `symbol_or_expiry_not_found`, verify the ticker and ensure the expiration is one Yahoo lists for that symbol.
 - For `auth_failed` or repeated upstream failures, report that the source is unavailable; do not fabricate or silently substitute values.
 - In batch mode, preserve successful symbols and identify failed symbols separately.
+- If `fetch_vix.py` fails, skip the VIX section and continue with the rest of the task rather than blocking on it.
 
 Read [references/output-fields.md](references/output-fields.md) only when exact field definitions or schema details are needed.
