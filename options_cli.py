@@ -24,6 +24,15 @@ from typing import Optional
 
 import requests
 
+# 惰性导入 pyo3 并发扩展（可选加速；不可用时回退到串行实现）。
+try:  # pragma: no cover - 依赖本机是否已安装该扩展
+    import us_options_fetch
+
+    _RUST_FETCH_AVAILABLE = True
+except ImportError:  # pragma: no cover
+    us_options_fetch = None
+    _RUST_FETCH_AVAILABLE = False
+
 # ── Constants ──────────────────────────────────────────────────────────────
 
 UA = (
@@ -425,30 +434,69 @@ def get_options_summary(
     return summarize_options(parsed)
 
 
+def _summarize_raw(raw: dict, symbol: str) -> dict:
+    """把单个标的的原始期权链 JSON 解析并汇总成 summary dict。
+
+    与 get_options_summary 的后半段一致，供并发路径复用。
+    """
+    if "error" in raw:
+        return {"symbol": symbol.upper(), **raw}
+    parsed = parse_options(raw)
+    if "error" in parsed:
+        return {"symbol": symbol.upper(), **parsed}
+    return summarize_options(parsed)
+
+
+def _get_options_batch_concurrent(
+    symbols: list, expiry: Optional[int], timeout: float, max_concurrency: int
+) -> dict:
+    """用 pyo3 扩展（tokio + reqwest）并发抓取原始期权链并汇总。"""
+    raw_map = us_options_fetch.fetch_raw_options_batch(
+        list(symbols), expiry=expiry, timeout=timeout, max_concurrency=max_concurrency
+    )
+    return {sym: _summarize_raw(raw_map[sym], sym) for sym in symbols if sym in raw_map}
+
+
 def get_options_batch(
     symbols: list,
     expiry: Optional[int] = None,
     timeout: float = DEFAULT_TIMEOUT,
     delay: float = 0.8,
+    max_concurrency: int = 5,
 ) -> dict:
     """
     Fetch options summaries for multiple symbols.
 
+    优先使用 pyo3 并发扩展（tokio + reqwest）一次抓取全部标的；
+    扩展不可用或整体失败时，回退到逐标的串行抓取。
+
     Args:
         symbols: List of ticker symbols
         expiry: Optional Unix timestamp for specific expiration
+        max_concurrency: Max in-flight requests for the concurrent path
 
     Returns:
         dict mapping symbol -> summary dict
     """
+    clean = [s.strip().upper() for s in symbols if s.strip()]
+    if not clean:
+        return {}
+
+    # ── 优先：pyo3 并发 ──
+    if _RUST_FETCH_AVAILABLE:
+        try:
+            results = _get_options_batch_concurrent(clean, expiry, timeout, max_concurrency)
+            # 若并发结果全部失败（如 crumb 认证问题），回退串行重试一次
+            if results and not all("error" in r for r in results.values()):
+                return results
+        except Exception:
+            pass
+
+    # ── 回退：串行 ──
     results = {}
-    for i, sym in enumerate(symbols):
-        sym = sym.strip().upper()
-        if not sym:
-            continue
+    for i, sym in enumerate(clean):
         results[sym] = get_options_summary(sym, expiry, timeout)
-        # Rate limit: small delay between requests
-        if i < len(symbols) - 1:
+        if i < len(clean) - 1:
             time.sleep(delay)
     return results
 

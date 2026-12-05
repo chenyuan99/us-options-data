@@ -36,3 +36,6 @@ output/
 
 # uv
 uv.lock
+
+# Rust (pyo3 extension)
+rust_fetch/target/

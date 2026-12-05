@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "us-options-fetch"
+version = "0.1.0"
+description = "Concurrent Yahoo Finance options chain fetcher (tokio + reqwest) as a pyo3 extension"
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.maturin]
+module-name = "us_options_fetch"
+features = ["pyo3/extension-module"]
