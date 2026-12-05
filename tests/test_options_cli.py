@@ -96,10 +96,62 @@ def test_current_expiry_falls_back_to_contract_timestamp():
 
 
 def test_batch_normalizes_symbols_without_sleep(monkeypatch):
+    monkeypatch.setattr(options_cli, "_RUST_FETCH_AVAILABLE", False)
     monkeypatch.setattr(
         options_cli, "get_options_summary", lambda symbol, expiry, timeout: {"symbol": symbol}
     )
     assert options_cli.get_options_batch([" spy ", "aapl"], delay=0) == {
         "SPY": {"symbol": "SPY"},
         "AAPL": {"symbol": "AAPL"},
+    }
+
+
+def test_batch_falls_back_to_serial_when_rust_unavailable(monkeypatch):
+    monkeypatch.setattr(options_cli, "_RUST_FETCH_AVAILABLE", False)
+    calls = []
+    monkeypatch.setattr(
+        options_cli,
+        "get_options_summary",
+        lambda symbol, expiry, timeout: calls.append(symbol) or {"symbol": symbol},
+    )
+    result = options_cli.get_options_batch(["spy", "aapl"], delay=0)
+    assert result == {"SPY": {"symbol": "SPY"}, "AAPL": {"symbol": "AAPL"}}
+    assert calls == ["SPY", "AAPL"]
+
+
+def test_batch_uses_concurrent_path_when_available(monkeypatch):
+    # 模拟 pyo3 扩展可用：并发返回原始 JSON，再走 parse+summarize
+    monkeypatch.setattr(options_cli, "_RUST_FETCH_AVAILABLE", True)
+
+    def fake_concurrent(symbols, expiry, timeout, max_concurrency):
+        return {s: {"symbol": s, "via": "rust"} for s in symbols}
+
+    monkeypatch.setattr(options_cli, "_get_options_batch_concurrent", fake_concurrent)
+    monkeypatch.setattr(
+        options_cli, "get_options_summary", lambda *a, **k: {"should": "not be called"}
+    )
+    result = options_cli.get_options_batch(["spy", "aapl"])
+    assert result == {
+        "SPY": {"symbol": "SPY", "via": "rust"},
+        "AAPL": {"symbol": "AAPL", "via": "rust"},
+    }
+
+
+def test_batch_serial_fallback_when_concurrent_all_fail(monkeypatch):
+    # 并发结果全部失败 → 应回退串行
+    monkeypatch.setattr(options_cli, "_RUST_FETCH_AVAILABLE", True)
+    monkeypatch.setattr(
+        options_cli,
+        "_get_options_batch_concurrent",
+        lambda *a, **k: {"SPY": {"error": "boom", "error_code": "x"}, "AAPL": {"error": "boom"}},
+    )
+    monkeypatch.setattr(
+        options_cli,
+        "get_options_summary",
+        lambda symbol, expiry, timeout: {"symbol": symbol, "via": "serial"},
+    )
+    result = options_cli.get_options_batch(["spy", "aapl"], delay=0)
+    assert result == {
+        "SPY": {"symbol": "SPY", "via": "serial"},
+        "AAPL": {"symbol": "AAPL", "via": "serial"},
     }
