@@ -110,6 +110,7 @@ python options_cli.py --symbols SPY,QQQ,AAPL --timeout 30 --delay 1
 ```
 us-options-data/
 ├── options_cli.py      # 主 CLI 工具
+├── summarize_polars.py # polars 向量化对照实现（可选，学习用）
 ├── SKILL.md            # Codex Skill 定义
 ├── agents/openai.yaml  # Codex UI 元数据
 ├── pyproject.toml      # 依赖与测试配置
@@ -118,6 +119,34 @@ us-options-data/
 └── references/
     └── output-fields.md
 ```
+
+## polars 对照实现（学习用）
+
+`summarize_polars.py` 用 [polars](https://pola.rs/) 向量化重写了
+`options_cli.summarize_options` 的聚合逻辑，输出字段与原版**完全一致**。
+它作为可选模块存在，方便学习 polars 的表达式写法：
+
+- `pl.DataFrame(list_of_dicts)` 直接从合约字典推断 schema；
+- `group_by("type").agg(...)` 一条表达式同时算 call/put 两个方向的总量；
+- `filter / sort / head / select` 链式替代手写 for 循环；
+- 布尔掩码 `pl.col("iv") > 2 * avg` 天然向量化。
+
+```python
+from options_cli import parse_options
+from summarize_polars import summarize_options_polars
+
+parsed = parse_options(raw_yahoo_response)
+summary = summarize_options_polars(parsed)  # 与 summarize_options 等价
+```
+
+安装 polars 依赖：
+
+```bash
+python -m pip install -e ".[polars]"
+```
+
+> 默认路径 `options_cli.py` 仅依赖 `requests`，保持轻量；polars 仅作为可选
+> optional dependency，不影响主路径。
 
 ## 使用场景
 
