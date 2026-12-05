@@ -28,6 +28,28 @@ cd us-options-data
 python -m pip install -e ".[test]"
 ```
 
+### 使用 uv（推荐）
+
+项目支持 [uv](https://docs.astral.sh/uv/) 管理依赖，`pyproject.toml` 用
+`[dependency-groups]`（PEP 735）声明了 `dev` 与 `polars` 组：
+
+```bash
+uv sync --all-groups   # 创建 .venv 并安装全部依赖（含 ruff/pytest/polars）
+uv run options_cli.py --symbol SPY
+uv run pytest          # 运行测试
+```
+
+### 代码检查与格式化（ruff）
+
+```bash
+uv run ruff check .          # lint
+uv run ruff check . --fix    # 自动修复
+uv run ruff format .         # 格式化
+```
+
+CI（`.github/workflows/ci.yml`）会在 push/PR 时自动运行 ruff check、format
+检查与跨 Python 版本（3.9 / 3.12）的测试。
+
 ## 用法
 
 ### 单个标的

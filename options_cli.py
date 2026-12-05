@@ -15,11 +15,11 @@ Output: JSON to stdout with structured options summary.
 """
 
 import argparse
+import datetime
 import json
+import random
 import sys
 import time
-import datetime
-import random
 from typing import Optional
 
 import requests
@@ -97,7 +97,7 @@ def _error(code: str, message: str, *, retryable: bool = False, detail: str = ""
 
 def _retry_delay(attempt: int) -> float:
     """Return bounded exponential backoff with jitter."""
-    return min(4.0, 0.5 * (2 ** attempt)) + random.uniform(0, 0.2)
+    return min(4.0, 0.5 * (2**attempt)) + random.uniform(0, 0.2)
 
 
 def fetch_raw_options(
@@ -136,11 +136,20 @@ def fetch_raw_options(
                     detail=resp.text[:300],
                 )
             if resp.status_code != 200:
-                return _error("http_error", f"Yahoo Finance returned HTTP {resp.status_code}", detail=resp.text[:300])
+                return _error(
+                    "http_error",
+                    f"Yahoo Finance returned HTTP {resp.status_code}",
+                    detail=resp.text[:300],
+                )
             try:
                 return resp.json()
             except requests.exceptions.JSONDecodeError:
-                return _error("invalid_response", "Yahoo Finance returned invalid JSON", retryable=True, detail=resp.text[:300])
+                return _error(
+                    "invalid_response",
+                    "Yahoo Finance returned invalid JSON",
+                    retryable=True,
+                    detail=resp.text[:300],
+                )
         except requests.exceptions.Timeout:
             if attempt < MAX_ATTEMPTS - 1:
                 time.sleep(_retry_delay(attempt))
@@ -150,7 +159,9 @@ def fetch_raw_options(
             if attempt < MAX_ATTEMPTS - 1:
                 time.sleep(_retry_delay(attempt))
                 continue
-            return _error("network_error", "Network request failed", retryable=True, detail=str(exc))
+            return _error(
+                "network_error", "Network request failed", retryable=True, detail=str(exc)
+            )
 
     return _error("max_retries", "Maximum retries exceeded", retryable=True)
 
@@ -168,7 +179,11 @@ def _ts_to_date(ts: int) -> str:
 
 def _ts_to_iso(ts: int) -> Optional[str]:
     try:
-        return datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+        return (
+            datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
     except (TypeError, ValueError, OSError):
         return None
 
@@ -184,8 +199,14 @@ def _parse_expiry(value: Optional[str]) -> Optional[int]:
         try:
             parsed = datetime.date.fromisoformat(value)
         except ValueError as exc:
-            raise argparse.ArgumentTypeError("expiry must be YYYY-MM-DD or a Unix timestamp") from exc
-        return int(datetime.datetime.combine(parsed, datetime.time(), tzinfo=datetime.timezone.utc).timestamp())
+            raise argparse.ArgumentTypeError(
+                "expiry must be YYYY-MM-DD or a Unix timestamp"
+            ) from exc
+        return int(
+            datetime.datetime.combine(
+                parsed, datetime.time(), tzinfo=datetime.timezone.utc
+            ).timestamp()
+        )
 
 
 def _parse_contract(c: dict, ctype: str) -> dict:
@@ -321,14 +342,16 @@ def summarize_options(parsed: dict) -> dict:
     threshold = avg_iv * 2 if avg_iv > 0 else 200
     for c in calls + puts:
         if c["iv"] > threshold and c["iv"] > 0:
-            abnormal_iv.append({
-                "type": c["type"],
-                "strike": c["strike"],
-                "iv": c["iv"],
-                "volume": c["volume"],
-                "open_interest": c["open_interest"],
-                "expiry": c["expiry"],
-            })
+            abnormal_iv.append(
+                {
+                    "type": c["type"],
+                    "strike": c["strike"],
+                    "iv": c["iv"],
+                    "volume": c["volume"],
+                    "open_interest": c["open_interest"],
+                    "expiry": c["expiry"],
+                }
+            )
     # Sort by IV descending, take top 5
     abnormal_iv.sort(key=lambda x: x["iv"], reverse=True)
     abnormal_iv = abnormal_iv[:5]
@@ -348,7 +371,9 @@ def summarize_options(parsed: dict) -> dict:
 
     return {
         "symbol": underlying.get("symbol", ""),
-        "fetched_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z"),
+        "fetched_at_utc": datetime.datetime.now(datetime.timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z"),
         "underlying_market_time_utc": underlying.get("market_time_utc"),
         "data_source": "Yahoo Finance",
         "underlying_price": underlying.get("price", 0),
@@ -378,7 +403,9 @@ def summarize_options(parsed: dict) -> dict:
 # ── Public API ─────────────────────────────────────────────────────────────
 
 
-def get_options_summary(symbol: str, expiry: Optional[int] = None, timeout: float = DEFAULT_TIMEOUT) -> dict:
+def get_options_summary(
+    symbol: str, expiry: Optional[int] = None, timeout: float = DEFAULT_TIMEOUT
+) -> dict:
     """
     Fetch options data for a single symbol and return a summary.
 
@@ -430,9 +457,7 @@ def get_options_batch(
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="Fetch US stock options data from Yahoo Finance"
-    )
+    parser = argparse.ArgumentParser(description="Fetch US stock options data from Yahoo Finance")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--symbol", type=str, help="Single ticker symbol (e.g. SPY)")
     group.add_argument(
@@ -489,7 +514,11 @@ def main():
         else:
             parsed = parse_options(raw_data)
             if "error" in parsed:
-                print(json.dumps({"symbol": args.symbol.upper(), "error": parsed["error"]}, indent=indent))
+                print(
+                    json.dumps(
+                        {"symbol": args.symbol.upper(), "error": parsed["error"]}, indent=indent
+                    )
+                )
                 sys.exit(1)
             summary = summarize_options(parsed)
             print(json.dumps(summary, indent=indent, ensure_ascii=False))

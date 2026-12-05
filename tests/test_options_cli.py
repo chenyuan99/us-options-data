@@ -8,34 +8,42 @@ import options_cli
 def sample_response():
     return {
         "optionChain": {
-            "result": [{
-                "expirationDates": [1735689600],
-                "expirationDate": 1735689600,
-                "quote": {
-                    "symbol": "SPY",
-                    "regularMarketPrice": 500.25,
-                    "regularMarketChangePercent": 0.5,
-                    "regularMarketTime": 1735689600,
-                },
-                "options": [{
-                    "calls": [{
-                        "strike": 500,
-                        "expiration": 1735689600,
-                        "volume": 100,
-                        "openInterest": 200,
-                        "impliedVolatility": 0.2,
-                        "lastPrice": 5,
-                    }],
-                    "puts": [{
-                        "strike": 495,
-                        "expiration": 1735689600,
-                        "volume": 50,
-                        "openInterest": 150,
-                        "impliedVolatility": 0.3,
-                        "lastPrice": 3,
-                    }],
-                }],
-            }],
+            "result": [
+                {
+                    "expirationDates": [1735689600],
+                    "expirationDate": 1735689600,
+                    "quote": {
+                        "symbol": "SPY",
+                        "regularMarketPrice": 500.25,
+                        "regularMarketChangePercent": 0.5,
+                        "regularMarketTime": 1735689600,
+                    },
+                    "options": [
+                        {
+                            "calls": [
+                                {
+                                    "strike": 500,
+                                    "expiration": 1735689600,
+                                    "volume": 100,
+                                    "openInterest": 200,
+                                    "impliedVolatility": 0.2,
+                                    "lastPrice": 5,
+                                }
+                            ],
+                            "puts": [
+                                {
+                                    "strike": 495,
+                                    "expiration": 1735689600,
+                                    "volume": 50,
+                                    "openInterest": 150,
+                                    "impliedVolatility": 0.3,
+                                    "lastPrice": 3,
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
             "error": None,
         }
     }
@@ -88,7 +96,9 @@ def test_current_expiry_falls_back_to_contract_timestamp():
 
 
 def test_batch_normalizes_symbols_without_sleep(monkeypatch):
-    monkeypatch.setattr(options_cli, "get_options_summary", lambda symbol, expiry, timeout: {"symbol": symbol})
+    monkeypatch.setattr(
+        options_cli, "get_options_summary", lambda symbol, expiry, timeout: {"symbol": symbol}
+    )
     assert options_cli.get_options_batch([" spy ", "aapl"], delay=0) == {
         "SPY": {"symbol": "SPY"},
         "AAPL": {"symbol": "AAPL"},

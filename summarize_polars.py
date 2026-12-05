@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 summarize_polars.py — polars 向量化版本的期权汇总。
 
@@ -32,7 +31,6 @@ summarize_polars.py — polars 向量化版本的期权汇总。
 from __future__ import annotations
 
 import datetime
-from typing import List, Optional
 
 import polars as pl
 
@@ -50,8 +48,8 @@ def summarize_options_polars(parsed: dict) -> dict:
     if "error" in parsed:
         return parsed
 
-    calls: List[dict] = parsed.get("calls", [])
-    puts: List[dict] = parsed.get("puts", [])
+    calls: list[dict] = parsed.get("calls", [])
+    puts: list[dict] = parsed.get("puts", [])
     underlying: dict = parsed.get("underlying", {})
 
     # ── 1. 合并 calls + puts 成一个 DataFrame ────────────────────────────
@@ -110,7 +108,7 @@ def summarize_options_polars(parsed: dict) -> dict:
         avg_iv = 0
 
     # ── 5. Leader 合约：分组内按某列降序取第一 ──────────────────────────
-    def _leader(side: str, key: str) -> Optional[dict]:
+    def _leader(side: str, key: str) -> dict | None:
         """
         取某侧（call/put）按 key 降序排第一的合约；
         key 全为 0（无有效数据）时返回 None，与原版 _find_max 一致。
