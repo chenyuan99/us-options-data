@@ -100,7 +100,7 @@
 | `symbol` | 标的代码，如 SPY、AAPL |
 | `underlying_price` | 标的最新价格 |
 | `underlying_change_pct` | 标的当日涨跌幅(%) |
-| `fetched_at_utc` | 工具完成摘要计算的 UTC 时间；用于判断结果新鲜度 |
+| `fetched_at_utc` | 工具完成摘要计算的 UTC 时间；不是行情时间 |
 | `underlying_market_time_utc` | Yahoo 返回的标的行情时间；缺失时为 `null` |
 | `data_source` | 当前固定为 `Yahoo Finance` |
 
@@ -138,7 +138,7 @@
 
 ## 错误对象
 
-失败时会返回 `error`、稳定的 `error_code` 和 `retryable`。部分错误还包含截断后的 `detail`。批量模式中每个标的独立返回成功结果或错误对象。
+失败时会返回 `error`；部分错误还包含 `error_code`、`retryable` 或截断后的 `detail`。批量模式中每个标的独立返回成功结果或错误对象；部分标的失败时 CLI 仍可能以 0 退出。必须逐项检查，不应把错误视为零成交量、零价格或持平。
 
 ### Leader 合约
 
