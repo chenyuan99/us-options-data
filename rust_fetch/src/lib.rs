@@ -21,6 +21,78 @@ const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (
 const CONSENT_URL: &str = "https://fc.yahoo.com";
 const CRUMB_URL: &str = "https://query2.finance.yahoo.com/v1/test/getcrumb";
 const OPTIONS_URL: &str = "https://query2.finance.yahoo.com/v7/finance/options/";
+const CHART_URL: &str = "https://query1.finance.yahoo.com/v8/finance/chart/";
+
+fn build_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .user_agent(UA)
+        .gzip(true)
+        .brotli(true)
+        .deflate(true)
+        .cookie_store(true)
+        .tcp_keepalive(Duration::from_secs(30))
+        .build()
+}
+
+/// Fetch chart data without the options endpoint's crumb handshake.
+#[pyfunction]
+#[pyo3(signature = (symbol, range="10d", interval="1d", timeout=20.0))]
+fn fetch_chart(
+    py: Python<'_>,
+    symbol: &str,
+    range: &str,
+    interval: &str,
+    timeout: f64,
+) -> PyResult<PyObject> {
+    if symbol.trim().is_empty() || !timeout.is_finite() || timeout <= 0.0 {
+        return Err(PyValueError::new_err(
+            "symbol and positive finite timeout required",
+        ));
+    }
+    let mut url =
+        reqwest::Url::parse(CHART_URL).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    url.path_segments_mut()
+        .map_err(|_| PyValueError::new_err("invalid chart URL"))?
+        .pop_if_empty()
+        .push(&symbol.to_uppercase());
+    let timeout = Duration::try_from_secs_f64(timeout)
+        .map_err(|_| PyValueError::new_err("timeout out of range"))?;
+    let rt = tokio::runtime::Runtime::new()
+        .map_err(|e| PyValueError::new_err(format!("failed to start tokio runtime: {e}")))?;
+    let result = rt.block_on(async {
+        let client = build_client()
+            .map_err(|e| PyValueError::new_err(format!("failed to build client: {e}")))?;
+        let value = match client
+            .get(url)
+            .query(&[("range", range), ("interval", interval)])
+            .timeout(timeout)
+            .send()
+            .await
+        {
+            Ok(resp) => {
+                let status = resp.status();
+                if !status.is_success() {
+                    error_json(
+                        "http_error",
+                        &format!("Yahoo Finance returned HTTP {status}"),
+                        status.as_u16() == 429 || status.is_server_error(),
+                    )
+                } else {
+                    resp.json::<Value>().await.unwrap_or_else(|_| {
+                        error_json(
+                            "invalid_response",
+                            "Yahoo Finance returned invalid JSON",
+                            true,
+                        )
+                    })
+                }
+            }
+            Err(_) => error_json("network_error", "Network request failed", true),
+        };
+        Ok::<Value, PyErr>(value)
+    })?;
+    Ok(serde_json_to_py(py, &result))
+}
 
 /// 单个标的的抓取结果：原始 JSON 或错误。
 async fn fetch_one(
@@ -56,7 +128,11 @@ async fn fetch_one(
             &format!("Yahoo Finance returned HTTP {status}"),
             false,
         ),
-        Err(_) => error_json("invalid_response", "Yahoo Finance returned invalid JSON", true),
+        Err(_) => error_json(
+            "invalid_response",
+            "Yahoo Finance returned invalid JSON",
+            true,
+        ),
     }
 }
 
@@ -112,14 +188,7 @@ fn fetch_raw_options_batch(
         .map_err(|e| PyValueError::new_err(format!("failed to start tokio runtime: {e}")))?;
 
     rt.block_on(async move {
-        let client = reqwest::Client::builder()
-            .user_agent(UA)
-            .gzip(true)
-            .brotli(true)
-            .deflate(true)
-            .cookie_store(true)
-            .tcp_keepalive(Duration::from_secs(30))
-            .build()
+        let client = build_client()
             .map_err(|e| PyValueError::new_err(format!("failed to build client: {e}")))?;
 
         let crumb = get_crumb(&client, timeout).await;
@@ -202,5 +271,6 @@ fn serde_json_to_py(py: Python<'_>, v: &Value) -> PyObject {
 #[pymodule]
 fn us_options_fetch(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fetch_raw_options_batch, m)?)?;
+    m.add_function(wrap_pyfunction!(fetch_chart, m)?)?;
     Ok(())
 }
