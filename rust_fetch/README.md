@@ -24,15 +24,27 @@ maturin develop --release
 
 ## 用法
 
+VIX / historical chart data can also use the same native HTTP client:
+
+```python
+import us_options_fetch
+
+chart = us_options_fetch.fetch_chart("^VIX", range="10d", interval="1d", timeout=20.0)
+```
+
+`python fetch_vix.py` prefers this function when available and falls back to
+Python Requests with standard TLS verification otherwise. Older native wheels
+without `fetch_chart` continue to work with the fallback.
+
 ```python
 import us_options_fetch
 
 # 返回 {symbol: 原始期权链 JSON 或 {"error": ...}}
 raw = us_options_fetch.fetch_raw_options_batch(
     ["SPY", "QQQ", "AAPL", "NVDA", "TSLA"],
-    expiry=None,       # 可选，Unix 时间戳
-    timeout=20.0,      # 每请求超时（秒）
-    max_concurrency=5, # 并发上限（限流）
+    expiry=None,  # 可选，Unix 时间戳
+    timeout=20.0,  # 每请求超时（秒）
+    max_concurrency=5,  # 并发上限（限流）
 )
 ```
 
