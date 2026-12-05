@@ -30,9 +30,9 @@ import us_options_fetch
 # 返回 {symbol: 原始期权链 JSON 或 {"error": ...}}
 raw = us_options_fetch.fetch_raw_options_batch(
     ["SPY", "QQQ", "AAPL", "NVDA", "TSLA"],
-    expiry=None,       # 可选，Unix 时间戳
-    timeout=20.0,      # 每请求超时（秒）
-    max_concurrency=5, # 并发上限（限流）
+    expiry=None,  # 可选，Unix 时间戳
+    timeout=20.0,  # 每请求超时（秒）
+    max_concurrency=5,  # 并发上限（限流）
 )
 ```
 
