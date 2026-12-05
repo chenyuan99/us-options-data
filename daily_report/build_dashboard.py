@@ -1,5 +1,4 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 """build_dashboard.py — 生成美股日报历史邮件数据看板（自包含静态 HTML）。
 
 数据源: dashboard_data.json（由 parse_archive.py 从 email_archive/*.html 解析）
@@ -15,7 +14,8 @@
   - 可检索 / 按月筛选的邮件归档列表
 纯静态：内联数据 + 原生 SVG + 少量 vanilla JS，无任何外部依赖。
 """
-import json, datetime
+
+import json
 import os
 
 _BASE = os.environ.get("REPORT_WS") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,17 +37,21 @@ up_days = sum(1 for r in records if r["idx"]["spx"]["pct"] > 0)
 down_days = sum(1 for r in records if r["idx"]["spx"]["pct"] < 0)
 win_rate = up_days / N * 100
 
+
 def sgn(v):
     return "up" if v > 0 else ("down" if v < 0 else "flat")
+
 
 def pct(v, plus=True):
     if v is None:
         return "—"
     return ("+" if (v > 0 and plus) else "") + f"{v:.2f}%"
 
+
 # ---------- 指数累计走势（归一化到 100） ----------
 IDX = {"spx": "标普500", "dji": "道琼斯", "ixic": "纳斯达克", "ndx": "纳指100"}
 COLORS = {"spx": "#5B9BF3", "dji": "#F5A623", "ixic": "#A78BFA", "ndx": "#26C6A2"}
+
 
 def build_index_chart():
     W, H, PL, PR, PT, PB = 1000, 300, 46, 16, 18, 34
@@ -62,19 +66,31 @@ def build_index_chart():
     allv = [v for s in series.values() for _, v in s]
     vmin, vmax = min(allv), max(allv)
     pad = (vmax - vmin) * 0.12 or 1
-    vmin -= pad; vmax += pad
+    vmin -= pad
+    vmax += pad
     n = N
-    def X(i): return PL + i / (n - 1) * iw
-    def Y(v): return PT + (vmax - v) / (vmax - vmin) * ih
+
+    def X(i):
+        return PL + iw / 2 if n == 1 else PL + i / (n - 1) * iw
+
+    def Y(v):
+        return PT + (vmax - v) / (vmax - vmin) * ih
+
     # grid
     grid = ""
-    for gv in [vmin, vmin + (vmax-vmin)/4, vmin + (vmax-vmin)/2, vmin + 3*(vmax-vmin)/4, vmax]:
+    for gv in [
+        vmin,
+        vmin + (vmax - vmin) / 4,
+        vmin + (vmax - vmin) / 2,
+        vmin + 3 * (vmax - vmin) / 4,
+        vmax,
+    ]:
         gy = Y(gv)
-        grid += f'<line x1="{PL}" y1="{gy:.1f}" x2="{W-PR}" y2="{gy:.1f}" stroke="#2a3140" stroke-width="1"/>'
-        grid += f'<text x="{PL-8}" y="{gy+4:.1f}" fill="#7c889e" font-size="12" text-anchor="end">{gv:.0f}</text>'
+        grid += f'<line x1="{PL}" y1="{gy:.1f}" x2="{W - PR}" y2="{gy:.1f}" stroke="#2a3140" stroke-width="1"/>'
+        grid += f'<text x="{PL - 8}" y="{gy + 4:.1f}" fill="#7c889e" font-size="12" text-anchor="end">{gv:.0f}</text>'
     # 100 baseline
     if vmin < 100 < vmax:
-        grid += f'<line x1="{PL}" y1="{Y(100):.1f}" x2="{W-PR}" y2="{Y(100):.1f}" stroke="#4a5568" stroke-width="1" stroke-dasharray="4 4"/>'
+        grid += f'<line x1="{PL}" y1="{Y(100):.1f}" x2="{W - PR}" y2="{Y(100):.1f}" stroke="#4a5568" stroke-width="1" stroke-dasharray="4 4"/>'
     paths = ""
     for k, s in series.items():
         pts = " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, (_, v) in enumerate(s))
@@ -82,7 +98,7 @@ def build_index_chart():
         # end dot + label
         li = n - 1
         paths += f'<circle cx="{X(li):.1f}" cy="{Y(s[-1][1]):.1f}" r="3.5" fill="{COLORS[k]}"/>'
-        paths += f'<text x="{X(li)-6:.1f}" y="{Y(s[-1][1])-9:.1f}" fill="{COLORS[k]}" font-size="12" font-weight="700" text-anchor="end">{s[-1][1]:.1f}</text>'
+        paths += f'<text x="{X(li) - 6:.1f}" y="{Y(s[-1][1]) - 9:.1f}" fill="{COLORS[k]}" font-size="12" font-weight="700" text-anchor="end">{s[-1][1]:.1f}</text>'
     # x labels (month starts)
     xlab = ""
     seen = set()
@@ -90,10 +106,15 @@ def build_index_chart():
         ym = r["date"][:7]
         if ym not in seen:
             seen.add(ym)
-            xlab += f'<text x="{X(i):.1f}" y="{H-10}" fill="#7c889e" font-size="11" text-anchor="middle">{ym[5:]}月</text>'
-    legend = "".join(f'<span class="lg" style="--c:{COLORS[k]}">{v} <b>{ series[k][-1][1]-100:+.1f}%</b></span>' for k, v in IDX.items() if k in series)
-    return f'''<svg viewBox="0 0 {W} {H}" class="chart">{grid}{paths}{xlab}</svg>
-<div class="legend">{legend}</div>'''
+            xlab += f'<text x="{X(i):.1f}" y="{H - 10}" fill="#7c889e" font-size="11" text-anchor="middle">{ym[5:]}月</text>'
+    legend = "".join(
+        f'<span class="lg" style="--c:{COLORS[k]}">{v} <b>{series[k][-1][1] - 100:+.1f}%</b></span>'
+        for k, v in IDX.items()
+        if k in series
+    )
+    return f"""<svg viewBox="0 0 {W} {H}" class="chart">{grid}{paths}{xlab}</svg>
+<div class="legend">{legend}</div>"""
+
 
 # ---------- 标普500 每日涨跌柱 ----------
 def build_daily_chart():
@@ -101,20 +122,26 @@ def build_daily_chart():
     iw, ih = W - PL - PR, H - PT - PB
     vals = [r["idx"]["spx"]["pct"] for r in records]
     vmax = max(max(abs(v) for v in vals), 1) * 1.15
-    def Y(v): return PT + (vmax - v) / (2*vmax) * ih
+
+    def Y(v):
+        return PT + (vmax - v) / (2 * vmax) * ih
+
     bw = iw / N * 0.72
     zero = Y(0)
-    bars = f'<line x1="{PL}" y1="{zero:.1f}" x2="{W-PR}" y2="{zero:.1f}" stroke="#3a4252" stroke-width="1"/>'
+    bars = f'<line x1="{PL}" y1="{zero:.1f}" x2="{W - PR}" y2="{zero:.1f}" stroke="#3a4252" stroke-width="1"/>'
     for i, v in enumerate(vals):
-        x = PL + i / N * iw + (iw/N - bw)/2
+        x = PL + i / N * iw + (iw / N - bw) / 2
         y = Y(v) if v >= 0 else zero
         h = abs(Y(v) - zero)
         c = "#26C6A2" if v > 0 else ("#EF5B5B" if v < 0 else "#6b7280")
         bars += f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{h:.1f}" fill="{c}" rx="1"><title>{records[i]["date"]} 标普500 {pct(v)}</title></rect>'
     return f'<svg viewBox="0 0 {W} {H}" class="chart">{bars}</svg>'
 
+
 # ---------- VIX 走势 ----------
 def build_vix_chart():
+    if not vix_series:
+        return '<div class="empty">暂无 VIX 数据</div>'
     W, H, PL, PR, PT, PB = 1000, 200, 40, 12, 14, 28
     iw, ih = W - PL - PR, H - PT - PB
     ds = [d for d, _ in vix_series]
@@ -122,52 +149,76 @@ def build_vix_chart():
     vmax = max(max(vs), 30) * 1.1
     vmin = 0
     n = len(vix_series)
-    def X(i): return PL + i / (n-1) * iw
-    def Y(v): return PT + (vmax - v) / (vmax - vmin) * ih
+
+    def X(i):
+        return PL + iw / 2 if n == 1 else PL + i / (n - 1) * iw
+
+    def Y(v):
+        return PT + (vmax - v) / (vmax - vmin) * ih
+
     lines = ""
     for lv, c, lab in [(20, "#F5A623", "20 警戒"), (25, "#EF5B5B", "25 高压")]:
         if lv <= vmax:
-            lines += f'<line x1="{PL}" y1="{Y(lv):.1f}" x2="{W-PR}" y2="{Y(lv):.1f}" stroke="{c}" stroke-width="1" stroke-dasharray="5 4" opacity=".7"/>'
-            lines += f'<text x="{W-PR-4}" y="{Y(lv)-5:.1f}" fill="{c}" font-size="11" text-anchor="end">{lab}</text>'
-    pts = " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, v in enumerate(vs))
-    area = f'{PL},{Y(0):.1f} ' + pts + f' {X(n-1):.1f},{Y(0):.1f}'
-    lines += f'<polygon points="{area}" fill="url(#vg)" opacity=".35"/>'
-    lines += f'<defs><linearGradient id="vg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5B9BF3"/><stop offset="1" stop-color="#5B9BF3" stop-opacity="0"/></linearGradient></defs>'
-    lines += f'<polyline points="{pts}" fill="none" stroke="#5B9BF3" stroke-width="2.2"/>'
+            lines += f'<line x1="{PL}" y1="{Y(lv):.1f}" x2="{W - PR}" y2="{Y(lv):.1f}" stroke="{c}" stroke-width="1" stroke-dasharray="5 4" opacity=".7"/>'
+            lines += f'<text x="{W - PR - 4}" y="{Y(lv) - 5:.1f}" fill="{c}" font-size="11" text-anchor="end">{lab}</text>'
+    if n > 1:
+        pts = " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, v in enumerate(vs))
+        area = f"{PL},{Y(0):.1f} " + pts + f" {X(n - 1):.1f},{Y(0):.1f}"
+        lines += f'<polygon points="{area}" fill="url(#vg)" opacity=".35"/>'
+        lines += '<defs><linearGradient id="vg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5B9BF3"/><stop offset="1" stop-color="#5B9BF3" stop-opacity="0"/></linearGradient></defs>'
+        lines += f'<polyline points="{pts}" fill="none" stroke="#5B9BF3" stroke-width="2.2"/>'
     for i, (d, v) in enumerate(vix_series):
-        if i % max(1, n//9) == 0 or i == n-1:
+        if i % max(1, n // 9) == 0 or i == n - 1:
             lines += f'<circle cx="{X(i):.1f}" cy="{Y(v):.1f}" r="3" fill="#5B9BF3"><title>{d} VIX {v:.2f}</title></circle>'
     xlab = ""
     for i, d in enumerate(ds):
-        if i % max(1, n//8) == 0 or i == n-1:
-            xlab += f'<text x="{X(i):.1f}" y="{H-8}" fill="#7c889e" font-size="10" text-anchor="middle">{d[5:]}</text>'
+        if i % max(1, n // 8) == 0 or i == n - 1:
+            xlab += f'<text x="{X(i):.1f}" y="{H - 8}" fill="#7c889e" font-size="10" text-anchor="middle">{d[5:]}</text>'
     return f'<svg viewBox="0 0 {W} {H}" class="chart">{lines}{xlab}</svg>'
+
 
 # ---------- 行业轮动（每行业累计等权收益，取有数据的期） ----------
 def build_sector_rotation():
-    codes = ["XLY","XLK","XLC","XLU","XLRE","XLI","XLP","XLB","XLF","XLV","XLE","SPY"]
-    sname = {"XLK":"科技","XLC":"通信服务","XLV":"医疗保健","XLU":"公用事业","XLF":"金融",
-             "XLRE":"房地产","XLB":"基础材料","XLI":"工业","XLY":"非必需消费","XLP":"必需消费",
-             "XLE":"能源","SPY":"基准"}
+    codes = ["XLY", "XLK", "XLC", "XLU", "XLRE", "XLI", "XLP", "XLB", "XLF", "XLV", "XLE", "SPY"]
+    sname = {
+        "XLK": "科技",
+        "XLC": "通信服务",
+        "XLV": "医疗保健",
+        "XLU": "公用事业",
+        "XLF": "金融",
+        "XLRE": "房地产",
+        "XLB": "基础材料",
+        "XLI": "工业",
+        "XLY": "非必需消费",
+        "XLP": "必需消费",
+        "XLE": "能源",
+        "SPY": "基准",
+    }
     cum = {c: 100.0 for c in codes}
     for r in records:
         etf = r.get("etf", {})
         for c in codes:
             if c in etf:
-                cum[c] *= (1 + etf[c]/100)
+                cum[c] *= 1 + etf[c] / 100
     ranked = sorted(codes, key=lambda c: cum[c], reverse=True)
-    mx = max(abs(cum[c]-100) for c in codes) or 1
+    mx = max(abs(cum[c] - 100) for c in codes) or 1
     rows = ""
     for c in ranked:
         ret = cum[c] - 100
-        w = abs(ret)/mx * 100
+        w = abs(ret) / mx * 100
         cls = "pos" if ret > 0 else "neg"
-        bar = (f'<div class="rbar {cls}" style="width:{w:.1f}%"></div>' if ret>0
-               else f'<div class="rbar {cls}" style="width:{w:.1f}%;margin-left:auto"></div>')
-        sp = ' style="opacity:.6"' if c=="SPY" else ''
-        rows += (f'<div class="rrow"{sp}><span class="rlabel">{sname[c]} <em>{c}</em></span>'
-                 f'<span class="rtrack">{bar}</span><span class="rval {sgn(ret)}">{ret:+.1f}%</span></div>')
+        bar = (
+            f'<div class="rbar {cls}" style="width:{w:.1f}%"></div>'
+            if ret > 0
+            else f'<div class="rbar {cls}" style="width:{w:.1f}%;margin-left:auto"></div>'
+        )
+        sp = ' style="opacity:.6"' if c == "SPY" else ""
+        rows += (
+            f'<div class="rrow"{sp}><span class="rlabel">{sname[c]} <em>{c}</em></span>'
+            f'<span class="rtrack">{bar}</span><span class="rval {sgn(ret)}">{ret:+.1f}%</span></div>'
+        )
     return rows
+
 
 # ---------- 月度统计 ----------
 def build_monthly():
@@ -178,43 +229,62 @@ def build_monthly():
     rows = ""
     for ym, vals in sorted(months.items(), reverse=True):
         up = sum(1 for v in vals if v > 0)
-        avg = sum(vals)/len(vals)
-        wr = up/len(vals)*100
+        avg = sum(vals) / len(vals)
+        wr = up / len(vals) * 100
         bc = "#26C6A2" if wr >= 50 else "#EF5B5B"
-        rows += (f'<div class="mrow"><span class="mm">{ym}</span>'
-                 f'<span class="mc">{len(vals)} 个交易日</span>'
-                 f'<span class="mwin" style="color:{bc}">胜率 {wr:.0f}%</span>'
-                 f'<span class="mavg {sgn(avg)}">日均 {pct(avg)}</span></div>')
+        rows += (
+            f'<div class="mrow"><span class="mm">{ym}</span>'
+            f'<span class="mc">{len(vals)} 个交易日</span>'
+            f'<span class="mwin" style="color:{bc}">胜率 {wr:.0f}%</span>'
+            f'<span class="mavg {sgn(avg)}">日均 {pct(avg)}</span></div>'
+        )
     return rows
 
+
 # ---------- 邮件列表（按 JS 渲染，数据内联） ----------
-mail_data = [{"d": r["date"], "n": r["date_num"], "f": r["file"],
-              "h": r["headline"],
-              "sp": r["idx"]["spx"]["pct"], "dj": r["idx"]["dji"]["pct"],
-              "ix": r["idx"]["ixic"]["pct"],
-              "vx": r["idx"]["vix"]["price"] if "vix" in r["idx"] else None}
-             for r in records]
+mail_data = [
+    {
+        "d": r["date"],
+        "n": r["date_num"],
+        "f": r["file"],
+        "h": r["headline"],
+        "sp": r["idx"]["spx"]["pct"],
+        "dj": r["idx"]["dji"]["pct"],
+        "ix": r["idx"]["ixic"]["pct"],
+        "vx": r["idx"]["vix"]["price"] if "vix" in r["idx"] else None,
+    }
+    for r in records
+]
 
 # latest tech snapshot
-tech_order = [("TSLA","特斯拉"),("META","Meta"),("AAPL","苹果"),("MSFT","微软"),
-              ("GOOGL","谷歌"),("NVDA","英伟达"),("AMZN","亚马逊")]
+tech_order = [
+    ("TSLA", "特斯拉"),
+    ("META", "Meta"),
+    ("AAPL", "苹果"),
+    ("MSFT", "微软"),
+    ("GOOGL", "谷歌"),
+    ("NVDA", "英伟达"),
+    ("AMZN", "亚马逊"),
+]
 tech_html = ""
 for tk, cn in tech_order:
     if tk in last["tech"]:
         t = last["tech"][tk]
-        tech_html += (f'<div class="tcard"><div class="tn">{cn} <em>{tk}</em></div>'
-                      f'<div class="tp {sgn(t["pct"])}">{pct(t["pct"])}</div>'
-                      f'<div class="tprice">${t["price"]:,.2f} · YTD <span class="{sgn(t["ytd"])}">{pct(t["ytd"])}</span></div></div>')
+        tech_html += (
+            f'<div class="tcard"><div class="tn">{cn} <em>{tk}</em></div>'
+            f'<div class="tp {sgn(t["pct"])}">{pct(t["pct"])}</div>'
+            f'<div class="tprice">${t["price"]:,.2f} · YTD <span class="{sgn(t["ytd"])}">{pct(t["ytd"])}</span></div></div>'
+        )
 
-kpi_cards = f'''
-<div class="kpi"><div class="kl">归档期数</div><div class="kv">{N} <small>期</small></div><div class="ks">{first['date']} 起</div></div>
-<div class="kpi"><div class="kl">标普500 最新</div><div class="kv {sgn(spx['pct'])}">{spx['price']:,.0f}</div><div class="ks {sgn(spx['pct'])}">{pct(spx['pct'])} 当日</div></div>
-<div class="kpi"><div class="kl">纳斯达克 最新</div><div class="kv {sgn(ixic['pct'])}">{ixic['price']:,.0f}</div><div class="ks {sgn(ixic['pct'])}">{pct(ixic['pct'])} 当日</div></div>
-<div class="kpi"><div class="kl">VIX 恐慌指数</div><div class="kv {'down' if (vix_last and vix_last<20) else 'up'}" >{vix_last if vix_last else '—'}</div><div class="ks">{'低位平稳' if (vix_last and vix_last<20) else ('警戒区' if vix_last and vix_last<25 else '高压区')}</div></div>
+kpi_cards = f"""
+<div class="kpi"><div class="kl">归档期数</div><div class="kv">{N} <small>期</small></div><div class="ks">{first["date"]} 起</div></div>
+<div class="kpi"><div class="kl">标普500 最新</div><div class="kv {sgn(spx["pct"])}">{spx["price"]:,.0f}</div><div class="ks {sgn(spx["pct"])}">{pct(spx["pct"])} 当日</div></div>
+<div class="kpi"><div class="kl">纳斯达克 最新</div><div class="kv {sgn(ixic["pct"])}">{ixic["price"]:,.0f}</div><div class="ks {sgn(ixic["pct"])}">{pct(ixic["pct"])} 当日</div></div>
+<div class="kpi"><div class="kl">VIX 恐慌指数</div><div class="kv {"flat" if vix_last is None else ("down" if vix_last < 20 else "up")}" >{vix_last if vix_last is not None else "—"}</div><div class="ks">{"暂无数据" if vix_last is None else ("低位平稳" if vix_last < 20 else ("警戒区" if vix_last < 25 else "高压区"))}</div></div>
 <div class="kpi"><div class="kl">标普上涨占比</div><div class="kv">{win_rate:.0f}<small>%</small></div><div class="ks">{up_days} 涨 / {down_days} 跌</div></div>
-'''
+"""
 
-html = f'''<!DOCTYPE html>
+html = f"""<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
 <title>美股日报归档 · 数据看板</title>
 <style>
@@ -289,7 +359,7 @@ footer{{text-align:center;color:#5c6879;font-size:11px;margin-top:28px;line-heig
 <header>
  <div><h1>美股日报归档 <span class="dot">·</span> 数据看板</h1>
  <p class="sub">US Market Daily Dashboard — 每日收盘总结邮件存档与历史行情回溯</p></div>
- <div class="stamp">覆盖 <b>{first['date']}</b> 至 <b>{last['date']}</b><br>共 <b>{N}</b> 期 · 数据来源 腾讯自选股 / Yahoo Finance</div>
+ <div class="stamp">覆盖 <b>{first["date"]}</b> 至 <b>{last["date"]}</b><br>共 <b>{N}</b> 期 · 数据来源 腾讯自选股 / Yahoo Finance</div>
 </header>
 
 <div class="kpis">{kpi_cards}</div>
@@ -306,11 +376,11 @@ footer{{text-align:center;color:#5c6879;font-size:11px;margin-top:28px;line-heig
 
 <div class="grid2">
  <div class="panel">
-  <div class="ph"><h2>VIX 恐慌指数走势</h2><span class="note">最新 {vix_last if vix_last else '—'} · {len(vix_series)} 期有数据</span></div>
+  <div class="ph"><h2>VIX 恐慌指数走势</h2><span class="note">最新 {vix_last if vix_last else "—"} · {len(vix_series)} 期有数据</span></div>
   {build_vix_chart()}
  </div>
  <div class="panel">
-  <div class="ph"><h2>行业轮动（区间累计）</h2><span class="note">等权累计 · {sum(1 for r in records if r.get('etf'))} 期</span></div>
+  <div class="ph"><h2>行业轮动（区间累计）</h2><span class="note">等权累计 · {sum(1 for r in records if r.get("etf"))} 期</span></div>
   <div class="rota">{build_sector_rotation()}</div>
  </div>
 </div>
@@ -321,7 +391,7 @@ footer{{text-align:center;color:#5c6879;font-size:11px;margin-top:28px;line-heig
   {build_monthly()}
  </div>
  <div class="panel">
-  <div class="ph"><h2>最新一期 · 科技巨头</h2><span class="note">{last['date']}</span></div>
+  <div class="ph"><h2>最新一期 · 科技巨头</h2><span class="note">{last["date"]}</span></div>
   <div class="tgrid">{tech_html}</div>
  </div>
 </div>
@@ -379,7 +449,7 @@ function renderList(){{
 }}
 initFilters(); renderList();
 </script>
-</body></html>'''
+</body></html>"""
 
 with open(OUT, "w", encoding="utf-8") as f:
     f.write(html)

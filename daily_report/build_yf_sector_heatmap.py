@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 build_yf_sector_heatmap.py — 用 Yahoo Finance (via options_cli.py) 复刻 SPDR 11 大行业 ETF 热力图
 
@@ -10,57 +9,56 @@ build_yf_sector_heatmap.py — 用 Yahoo Finance (via options_cli.py) 复刻 SPD
 - 完全沿用邮件版色阶规则（3×4 网格、SPY 基准块白底虚线）
 - 同时叠加腾讯自选股官方版 (daily_us_market_email_*.html) 数据做一致性对比
 """
+
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
 import sys
-from datetime import datetime
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-OPTIONS_CLI = os.path.join(
-    os.path.expanduser("~"),
-    ".workbuddy", "skills", "us-options-data", "options_cli.py",
-)
+OPTIONS_CLI = os.path.join(os.path.dirname(SCRIPT_DIR), "options_cli.py")
 PYTHON_BIN = sys.executable  # 使用当前解释器，避免硬编码本地路径
 
 # ETF 列表（中文名 / 代码）
 ETF_LIST = [
-    ("科技",        "XLK"),
-    ("通信服务",    "XLC"),
-    ("医疗保健",    "XLV"),
-    ("公用事业",    "XLU"),
-    ("金融",        "XLF"),
-    ("房地产",      "XLRE"),
-    ("基础材料",    "XLB"),
-    ("工业",        "XLI"),
-    ("非必需消费",  "XLY"),
-    ("必需消费",    "XLP"),
-    ("能源",        "XLE"),
-    ("基准",        "SPY"),
+    ("科技", "XLK"),
+    ("通信服务", "XLC"),
+    ("医疗保健", "XLV"),
+    ("公用事业", "XLU"),
+    ("金融", "XLF"),
+    ("房地产", "XLRE"),
+    ("基础材料", "XLB"),
+    ("工业", "XLI"),
+    ("非必需消费", "XLY"),
+    ("必需消费", "XLP"),
+    ("能源", "XLE"),
+    ("基准", "SPY"),
 ]
 
 
 # ─── 色阶规则 ──────────────────────────────────────────────────────────────
 
+
 def color_for_pct(pct: float) -> dict:
     """根据涨跌幅选择配色（与邮件模板完全一致）"""
     if pct >= 0.70:
-        return {"bg": "#1D9E75", "fg": "#ffffff"}   # 深绿
+        return {"bg": "#1D9E75", "fg": "#ffffff"}  # 深绿
     if pct >= 0.30:
-        return {"bg": "#3BAF7E", "fg": "#ffffff"}   # 中绿
+        return {"bg": "#3BAF7E", "fg": "#ffffff"}  # 中绿
     if pct >= 0.05:
-        return {"bg": "#C9EBDD", "fg": "#116A4F"}   # 浅绿
+        return {"bg": "#C9EBDD", "fg": "#116A4F"}  # 浅绿
     if pct >= 0.005:
-        return {"bg": "#D5F0E4", "fg": "#116A4F"}   # 极浅绿
+        return {"bg": "#D5F0E4", "fg": "#116A4F"}  # 极浅绿
     if pct >= -0.005:
-        return {"bg": "#f0f0f0", "fg": "#666666"}   # 灰（持平）
+        return {"bg": "#f0f0f0", "fg": "#666666"}  # 灰（持平）
     if pct >= -0.50:
-        return {"bg": "#FADBD8", "fg": "#A03A39"}   # 浅红
+        return {"bg": "#FADBD8", "fg": "#A03A39"}  # 浅红
     if pct >= -1.10:
-        return {"bg": "#F2A29F", "fg": "#7C2322"}   # 中红
-    return {"bg": "#E24B4A", "fg": "#ffffff"}       # 深红
+        return {"bg": "#F2A29F", "fg": "#7C2322"}  # 中红
+    return {"bg": "#E24B4A", "fg": "#ffffff"}  # 深红
 
 
 def color_for_spy() -> dict:
@@ -69,6 +67,7 @@ def color_for_spy() -> dict:
 
 
 # ─── 数据获取 ──────────────────────────────────────────────────────────────
+
 
 def fetch_via_options_cli(delay: float = 0.6) -> dict:
     """调用 options_cli.py 获取 12 个 ETF 的底层行情"""
@@ -84,15 +83,33 @@ def fetch_via_options_cli(delay: float = 0.6) -> dict:
 def extract_quotes(raw: dict) -> dict:
     """从 options_cli 输出中提取每个 ETF 的价格/涨跌幅"""
     out = {}
-    for _, code in ETF_LIST:
+    unavailable = []
+    for name, code in ETF_LIST:
         sym = raw.get(code, {})
+        if not isinstance(sym, dict):
+            unavailable.append(code)
+            continue
+        price = sym.get("underlying_price")
+        change_pct = sym.get("underlying_change_pct")
+        if (
+            sym.get("error")
+            or not isinstance(price, (int, float))
+            or not math.isfinite(price)
+            or price <= 0
+            or not isinstance(change_pct, (int, float))
+            or not math.isfinite(change_pct)
+        ):
+            unavailable.append(code)
+            continue
         out[code] = {
             "code": code,
-            "name": next(name for name, c in ETF_LIST if c == code),
-            "price": sym.get("underlying_price", 0),
-            "change_pct": sym.get("underlying_change_pct", 0),
+            "name": name,
+            "price": price,
+            "change_pct": change_pct,
             "market_time_utc": sym.get("underlying_market_time_utc", ""),
         }
+    if unavailable:
+        raise ValueError("Missing or invalid ETF quotes: " + ", ".join(unavailable))
     return out
 
 
@@ -100,17 +117,16 @@ def parse_tencent_email(path: str) -> dict:
     """从腾讯自选股版邮件 HTML 中提取行业 ETF 涨跌幅，做一致性对比"""
     if not os.path.exists(path):
         return {}
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         html = f.read()
     # 抓所有 "<div...>中文名 CODE</div><div...>±X.XX%</div>" 配对
-    color_to_fg = ["#ffffff", "#116A4F", "#666", "#A03A39", "#7C2322", "#1a1a1a"]
     found: dict = {}
     # 同一 td 内的两个相邻 div
     cell_pat = re.compile(
         r'<td[^>]*>\s*<div style="font-size:12px;color:(?P<fg>#[0-9A-Fa-f]+);">'
-        r'(?P<line1>[^<]+)</div>\s*'
+        r"(?P<line1>[^<]+)</div>\s*"
         r'<div style="font-size:15px;color:(?P<fg2>#[0-9A-Fa-f]+);font-weight:700;">'
-        r'(?P<line2>[+\-][\d.]+%)</div>\s*</td>'
+        r"(?P<line2>[+\-][\d.]+%)</div>\s*</td>"
     )
     for m in cell_pat.finditer(html):
         line1 = m.group("line1").strip()
@@ -119,7 +135,6 @@ def parse_tencent_email(path: str) -> dict:
         m_name = re.match(r"(.+?)\s+(\S+)$", line1)
         if not m_name:
             continue
-        name = m_name.group(1).strip()
         code = m_name.group(2).strip()
         if code == "SPY" or len(code) <= 4:
             try:
@@ -132,6 +147,7 @@ def parse_tencent_email(path: str) -> dict:
 
 # ─── HTML 生成 ──────────────────────────────────────────────────────────────
 
+
 def render_cell(name: str, code: str, pct: float, *, is_spy: bool = False) -> str:
     """渲染单个热力图色块"""
     if is_spy:
@@ -142,7 +158,7 @@ def render_cell(name: str, code: str, pct: float, *, is_spy: bool = False) -> st
             f'border:1px dashed #bbb;border-radius:4px;">'
             f'<div style="font-size:12px;color:#666;">基准 SPY</div>'
             f'<div style="font-size:15px;color:#1a1a1a;font-weight:700;">{sign}{pct:.2f}%</div>'
-            f'</td>'
+            f"</td>"
         )
     c = color_for_pct(pct)
     sign = "+" if pct >= 0 else ""
@@ -151,7 +167,7 @@ def render_cell(name: str, code: str, pct: float, *, is_spy: bool = False) -> st
         f'border-radius:4px;">'
         f'<div style="font-size:12px;color:{c["fg"]};">{name} {code}</div>'
         f'<div style="font-size:15px;color:{c["fg"]};font-weight:700;">{sign}{pct:.2f}%</div>'
-        f'</td>'
+        f"</td>"
     )
 
 
@@ -164,15 +180,18 @@ def render_heatmap_table(quotes: list, sort_desc: bool = True) -> str:
         for c in range(3):
             idx = r * 3 + c
             if idx >= len(sorted_quotes):
-                row_cells.append('<td></td>')
+                row_cells.append("<td></td>")
                 continue
             q = sorted_quotes[idx]
-            row_cells.append(render_cell(q["name"], q["code"], q["change_pct"], is_spy=(q["code"] == "SPY")))
+            row_cells.append(
+                render_cell(q["name"], q["code"], q["change_pct"], is_spy=(q["code"] == "SPY"))
+            )
         rows.append("<tr>" + "".join(row_cells) + "</tr>")
     return (
         '<table role="presentation" width="100%" cellpadding="0" cellspacing="4" '
         'style="border-collapse:separate;width:100%;table-layout:fixed;">'
-        + "".join(rows) + "</table>"
+        + "".join(rows)
+        + "</table>"
     )
 
 
@@ -217,18 +236,22 @@ def render_comparison_table(quotes: list, tencent: dict) -> str:
         )
     rows_str = "".join(rows)
     return (
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="border-collapse:collapse;font-size:13px;">'
-        f'<thead>{rows_str.split("</tr>")[0]}</tr></thead>'
-        '<tbody>'
-        + "</tr>".join(rows_str.split("</tr>")[1:])
-        + "</tbody></table>"
-    ) if False else (  # 简化：直接拼
-        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        'style="border-collapse:collapse;font-size:13px;">'
-        f"{rows_str}"
-        "</table>"
-    ), match_count
+        (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="border-collapse:collapse;font-size:13px;">'
+            f"<thead>{rows_str.split('</tr>')[0]}</tr></thead>"
+            "<tbody>" + "</tr>".join(rows_str.split("</tr>")[1:]) + "</tbody></table>"
+        )
+        if False
+        # 简化：直接拼
+        else (
+            '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
+            'style="border-collapse:collapse;font-size:13px;">'
+            f"{rows_str}"
+            "</table>"
+        ),
+        match_count,
+    )
 
 
 def build_html(quotes: list, tencent: dict, *, market_time_utc: str, source_note: str) -> str:
@@ -321,38 +344,56 @@ def build_html(quotes: list, tencent: dict, *, market_time_utc: str, source_note
 
 # ─── 主流程 ────────────────────────────────────────────────────────────────
 
+
 def main():
-    parser = argparse.ArgumentParser(description="用 Yahoo Finance (options_cli.py) 复刻 SPDR 行业热力图")
-    parser.add_argument("output", nargs="?", default="sector_heatmap_yf.html", help="输出 HTML 路径")
+    parser = argparse.ArgumentParser(
+        description="用 Yahoo Finance (options_cli.py) 复刻 SPDR 行业热力图"
+    )
+    parser.add_argument(
+        "output", nargs="?", default="sector_heatmap_yf.html", help="输出 HTML 路径"
+    )
     parser.add_argument("--from-json", default=None, help="从已有 JSON 文件加载 options_cli 输出")
-    parser.add_argument("--tencent-html", default=None, help="用于对比的腾讯自选股邮件 HTML（最近一份日报）")
+    parser.add_argument(
+        "--tencent-html", default=None, help="用于对比的腾讯自选股邮件 HTML（最近一份日报）"
+    )
     parser.add_argument("--delay", type=float, default=0.6, help="options_cli 调用间隔秒数")
     args = parser.parse_args()
 
     if args.from_json:
-        with open(args.from_json, "r", encoding="utf-8") as f:
+        with open(args.from_json, encoding="utf-8") as f:
             raw = json.load(f)
         print(f"[load] from {args.from_json}", file=sys.stderr)
     else:
         raw = fetch_via_options_cli(args.delay)
 
-    quotes = extract_quotes(raw)
+    try:
+        quotes = extract_quotes(raw)
+    except ValueError as exc:
+        parser.error(str(exc))
     quotes_list = list(quotes.values())
-    market_time_utc = next((q["market_time_utc"] for q in quotes_list if q["market_time_utc"]), "n/a")
+    market_time_utc = next(
+        (q["market_time_utc"] for q in quotes_list if q["market_time_utc"]), "n/a"
+    )
 
     # 默认对比最近一天的腾讯自选股邮件
     tencent_html = args.tencent_html
     if not tencent_html:
         candidates = sorted(
-            [os.path.join(SCRIPT_DIR, f) for f in os.listdir(SCRIPT_DIR)
-             if re.match(r"daily_us_market_email_\d{8}\.html$", f)],
+            [
+                os.path.join(SCRIPT_DIR, f)
+                for f in os.listdir(SCRIPT_DIR)
+                if re.match(r"daily_us_market_email_\d{8}\.html$", f)
+            ],
             reverse=True,
         )
         tencent_html = candidates[0] if candidates else None
 
     tencent = parse_tencent_email(tencent_html) if tencent_html else {}
     if tencent_html and tencent:
-        print(f"[compare] tencent html: {os.path.basename(tencent_html)} ({len(tencent)} etfs)", file=sys.stderr)
+        print(
+            f"[compare] tencent html: {os.path.basename(tencent_html)} ({len(tencent)} etfs)",
+            file=sys.stderr,
+        )
 
     out_path = args.output
     if not os.path.isabs(out_path):
@@ -368,7 +409,10 @@ def main():
         f.write(html)
 
     print(f"[done] {out_path}")
-    print(f"[summary] 12 ETFs: " + ", ".join(f"{q['code']}={q['change_pct']:+.2f}%" for q in quotes_list))
+    print(
+        "[summary] 12 ETFs: "
+        + ", ".join(f"{q['code']}={q['change_pct']:+.2f}%" for q in quotes_list)
+    )
 
 
 if __name__ == "__main__":

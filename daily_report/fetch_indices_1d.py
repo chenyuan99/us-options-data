@@ -1,17 +1,17 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 """Authoritative index data: v8 chart range=1d (meta.previousClose = real prev close)
 + range=ytd first close for YTD base. Avoids stale multi-day bars.
 """
+
 import json
-import sys
 import time
-import datetime as dt
 
 import requests
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36")
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+)
 CHART_URL = "https://query2.finance.yahoo.com/v8/finance/chart/"
 
 SYMBOLS = [
@@ -28,7 +28,7 @@ _session.headers.update({"User-Agent": UA})
 def chart(symbol, rng):
     resp = _session.get(CHART_URL + symbol, params={"range": rng, "interval": "1d"}, timeout=20)
     if resp.status_code != 200:
-        raise RuntimeError("HTTP %s" % resp.status_code)
+        raise RuntimeError(f"HTTP {resp.status_code}")
     return resp.json()["chart"]["result"][0]
 
 

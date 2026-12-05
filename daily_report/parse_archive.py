@@ -1,8 +1,11 @@
-# -*- coding: utf-8 -*-
 """Parse all archived daily emails -> structured JSON for the dashboard.
 Robust to quote style (single/double), name variants, thousands separators.
 """
-import os, re, json, html as htmlmod
+
+import html as htmlmod
+import json
+import os
+import re
 
 _BASE = os.environ.get("REPORT_WS") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARCHIVE = os.path.join(_BASE, "email_archive")
@@ -10,16 +13,20 @@ OUT = os.path.join(_BASE, "dashboard_data.json")
 
 # Match a table row with 4 cells: name, price, pct, ytd (cells may contain <span>, styles with either quote)
 ROW_RE = re.compile(
-    r"<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*"      # name
-    r"<td[^>]*>(.*?)</td>\s*"                   # price
-    r"<td[^>]*>(.*?)</td>\s*"                   # change pct
-    r"<td[^>]*>(.*?)</td>\s*</tr>", re.S | re.I)
+    r"<tr[^>]*>\s*<td[^>]*>(.*?)</td>\s*"  # name
+    r"<td[^>]*>(.*?)</td>\s*"  # price
+    r"<td[^>]*>(.*?)</td>\s*"  # change pct
+    r"<td[^>]*>(.*?)</td>\s*</tr>",
+    re.S | re.I,
+)
 TAG_RE = re.compile(r"<[^>]+>")
+
 
 def clean(s):
     s = TAG_RE.sub("", s)
     s = htmlmod.unescape(s).replace("\u00a0", " ").strip()
     return s
+
 
 def num(s):
     s = clean(s).replace(",", "").replace("%", "").replace("+", "").strip()
@@ -30,18 +37,25 @@ def num(s):
     except ValueError:
         return None
 
+
 IDX_KEYS = [
-    ("dji",  ["道琼斯"]),
-    ("spx",  ["标普500", "标普 500"]),
-    ("ixic", ["纳斯达克综合", "纳斯达克"]),   # order: check 纳斯达克100 first separately
-    ("ndx",  ["纳斯达克100", "纳斯达克 100"]),
-    ("vix",  ["VIX"]),
+    ("dji", ["道琼斯"]),
+    ("spx", ["标普500", "标普 500"]),
+    ("ixic", ["纳斯达克综合", "纳斯达克"]),  # order: check 纳斯达克100 first separately
+    ("ndx", ["纳斯达克100", "纳斯达克 100"]),
+    ("vix", ["VIX"]),
 ]
 
 TECH_KEYS = {
-    "AAPL": "苹果", "NVDA": "英伟达", "MSFT": "微软", "TSLA": "特斯拉",
-    "AMZN": "亚马逊", "GOOGL": "谷歌", "META": "Meta",
+    "AAPL": "苹果",
+    "NVDA": "英伟达",
+    "MSFT": "微软",
+    "TSLA": "特斯拉",
+    "AMZN": "亚马逊",
+    "GOOGL": "谷歌",
+    "META": "Meta",
 }
+
 
 def classify_index(name):
     n = name.replace(" ", "")
@@ -57,6 +71,7 @@ def classify_index(name):
         return "vix"
     return None
 
+
 def classify_tech(name):
     n = name.replace(" ", "")
     for tk, cn in TECH_KEYS.items():
@@ -64,19 +79,35 @@ def classify_tech(name):
             return tk
     return None
 
+
 SECTOR_CELL_RE = re.compile(
     r">\s*([^\u003c>]{1,10}?)\s+(XLK|XLC|XLV|XLU|XLF|XLRE|XLB|XLI|XLY|XLP|XLE|SPY)\s*\u003c/div\u003e"
-    r"\s*\u003cdiv[^>]*\u003e\s*([+-]?\d+(?:\.\d+)?)%\s*\u003c/div\u003e", re.I | re.S)
-SECTOR_NAMES = {"XLK":"科技","XLC":"通信服务","XLV":"医疗保健","XLU":"公用事业",
-                "XLF":"金融","XLRE":"房地产","XLB":"基础材料","XLI":"工业",
-                "XLY":"非必需消费","XLP":"必需消费","XLE":"能源","SPY":"基准"}
+    r"\s*\u003cdiv[^>]*\u003e\s*([+-]?\d+(?:\.\d+)?)%\s*\u003c/div\u003e",
+    re.I | re.S,
+)
+SECTOR_NAMES = {
+    "XLK": "科技",
+    "XLC": "通信服务",
+    "XLV": "医疗保健",
+    "XLU": "公用事业",
+    "XLF": "金融",
+    "XLRE": "房地产",
+    "XLB": "基础材料",
+    "XLI": "工业",
+    "XLY": "非必需消费",
+    "XLP": "必需消费",
+    "XLE": "能源",
+    "SPY": "基准",
+}
+
 
 def extract_sectors(raw):
     out = {}
-    for cn, code, pct in SECTOR_CELL_RE.findall(raw):
+    for _cn, code, pct in SECTOR_CELL_RE.findall(raw):
         if code not in out:
             out[code] = float(pct)
     return out
+
 
 records = []
 for fn in sorted(os.listdir(ARCHIVE)):
@@ -91,7 +122,9 @@ for fn in sorted(os.listdir(ARCHIVE)):
     tech = {}
     for row in ROW_RE.findall(raw):
         name = clean(row[0])
-        price = num(row[1]); pct = num(row[2]); ytd = num(row[3])
+        price = num(row[1])
+        pct = num(row[2])
+        ytd = num(row[3])
         if price is None:
             continue
         k = classify_index(name)
@@ -122,12 +155,18 @@ for fn in sorted(os.listdir(ARCHIVE)):
     if sm:
         sector_note = f"{sm.group(1)}涨{sm.group(2)}跌{sm.group(3)}平"
 
-    records.append({
-        "date": date_iso, "date_num": d, "file": fn,
-        "headline": headline[:120],
-        "idx": idx, "tech": tech, "sector": sector_note,
-        "etf": extract_sectors(raw),
-    })
+    records.append(
+        {
+            "date": date_iso,
+            "date_num": d,
+            "file": fn,
+            "headline": headline[:120],
+            "idx": idx,
+            "tech": tech,
+            "sector": sector_note,
+            "etf": extract_sectors(raw),
+        }
+    )
 
 records.sort(key=lambda r: r["date_num"])
 with open(OUT, "w", encoding="utf-8") as f:

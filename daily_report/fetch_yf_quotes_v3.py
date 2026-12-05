@@ -1,17 +1,19 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 """Yahoo chart-based quotes: today's change via range=5d (fresh last bar),
 YTD base via range=ytd first close. Verifies last-bar timestamp == today.
 """
-import json
-import sys
-import time
+
 import datetime as dt
+import json
+import time
+from zoneinfo import ZoneInfo
 
 import requests
 
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36")
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
+)
 CHART_URL = "https://query2.finance.yahoo.com/v8/finance/chart/"
 
 SYMBOLS = [
@@ -42,27 +44,41 @@ SYMBOLS = [
 
 _session = requests.Session()
 _session.headers.update({"User-Agent": UA})
-TODAY = dt.date(2026, 9, 23)
+
+
+def market_date(timestamp=None):
+    """Use the US market's calendar date, including daylight saving time."""
+    zone = ZoneInfo("America/New_York")
+    if timestamp is None:
+        return dt.datetime.now(zone).date()
+    return dt.datetime.fromtimestamp(timestamp, tz=zone).date()
 
 
 def chart(symbol, rng, timeout=20):
-    resp = _session.get(CHART_URL + symbol, params={"range": rng, "interval": "1d"}, timeout=timeout)
+    resp = _session.get(
+        CHART_URL + symbol, params={"range": rng, "interval": "1d"}, timeout=timeout
+    )
     if resp.status_code != 200:
-        raise RuntimeError("HTTP %s" % resp.status_code)
+        raise RuntimeError(f"HTTP {resp.status_code}")
     return resp.json()["chart"]["result"][0]
 
 
 def main():
     out = {}
+    today = market_date()
     for tk, label, group in SYMBOLS:
         try:
             # recent: 5d
             r5 = chart(tk, "5d")
-            closes5 = [(t, c) for t, c in zip(r5["timestamp"], r5["indicators"]["quote"][0]["close"]) if c is not None]
+            closes5 = [
+                (t, c)
+                for t, c in zip(r5["timestamp"], r5["indicators"]["quote"][0]["close"])
+                if c is not None
+            ]
             last_t, last = closes5[-1]
             prev_t, prev = closes5[-2]
-            last_date = dt.datetime.utcfromtimestamp(last_t).date()
-            fresh = (last_date == TODAY)
+            last_date = market_date(last_t)
+            fresh = last_date == today
             change = last - prev
             change_pct = change / prev * 100.0
             # YTD base

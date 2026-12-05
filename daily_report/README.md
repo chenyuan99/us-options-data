@@ -22,6 +22,10 @@
 
 ## 运行
 
+在仓库根目录先执行 `python -m pip install -e .` 安装依赖（Windows 环境包含时区数据）。
+行情新鲜度以运行时的纽约市场日期为准。行业热力图默认调用仓库根目录的
+`options_cli.py`；如任一 ETF 行情缺失或请求失败，则明确报错，不将缺失数据当作零涨跌幅。
+
 ```bash
 # 单个脚本直接运行
 python fetch_vix.py
