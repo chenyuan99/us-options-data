@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-build_yf_sector_heatmap.py — 用 Yahoo Finance (via options_cli.py) 复刻 SPDR 11 大行业 ETF 热力图
+build_yf_sector_heatmap.py — 用 Yahoo Finance 复刻 SPDR 11 大行业 ETF 热力图
 
 用法：
     python build_yf_sector_heatmap.py [output_html]
 
-- 默认调用 options_cli.py 重新拉取实时数据，也可 --from-json 复用已抓取数据
+- 默认批量抓取 chart 行情，也可 --options-cli 或 --from-json 复用期权行情
 - 完全沿用邮件版色阶规则（3×4 网格、SPY 基准块白底虚线）
 - 同时叠加腾讯自选股官方版 (daily_us_market_email_*.html) 数据做一致性对比
 """
@@ -17,6 +17,12 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, timezone
+
+if __package__:
+    from .chart_data import chart_result, fetch_chart_batch
+else:
+    from chart_data import chart_result, fetch_chart_batch
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 OPTIONS_CLI = os.path.join(os.path.dirname(SCRIPT_DIR), "options_cli.py")
@@ -78,6 +84,33 @@ def fetch_via_options_cli(delay: float = 0.6) -> dict:
     if result.returncode != 0:
         raise RuntimeError(f"options_cli failed: {result.stderr[:500]}")
     return json.loads(result.stdout)
+
+
+def fetch_via_chart(delay: float = 0.6) -> dict:
+    """Get only quote metadata, not full option chains; keep the legacy quote schema."""
+    symbols = [code for _, code in ETF_LIST]
+    batch = fetch_chart_batch(symbols, ["1d"], delay=delay)
+    out = {}
+    for code in symbols:
+        try:
+            meta = chart_result(batch, code, "1d")["meta"]
+            price = meta.get("regularMarketPrice")
+            previous = meta.get("previousClose") or meta.get("chartPreviousClose")
+            if not price or not previous:
+                raise ValueError("missing market price or previous close")
+            stamp = meta.get("regularMarketTime")
+            out[code] = {
+                "underlying_price": price,
+                "underlying_change_pct": round((price - previous) / previous * 100, 2),
+                "underlying_market_time_utc": datetime.fromtimestamp(
+                    stamp, tz=timezone.utc
+                ).isoformat()
+                if stamp
+                else None,
+            }
+        except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
+            out[code] = {"error": str(exc)}
+    return out
 
 
 def extract_quotes(raw: dict) -> dict:
@@ -202,7 +235,7 @@ def render_comparison_table(quotes: list, tencent: dict) -> str:
         '<tr style="background:#f5f5f5;">'
         '<th style="text-align:left;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">行业</th>'
         '<th style="text-align:left;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">代码</th>'
-        '<th style="text-align:right;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">Yahoo (YF / options_cli)</th>'
+        '<th style="text-align:right;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">Yahoo Finance</th>'
         '<th style="text-align:right;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">腾讯自选股</th>'
         '<th style="text-align:right;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">误差</th>'
         '<th style="text-align:center;padding:6px 10px;border-bottom:1px solid #eee;font-weight:600;">是否一致</th>'
@@ -281,10 +314,9 @@ def build_html(quotes: list, tencent: dict, *, market_time_utc: str, source_note
     <td style="padding:24px 20px 0;">
       <h2 style="margin:0 0 8px;font-size:15px;color:#1565C0;font-weight:700;">📥 数据来源</h2>
       <p style="margin:0;font-size:13px;line-height:1.7;color:#333;">
-        <strong>原始 API</strong>：<code style="background:#E8F4FD;padding:2px 6px;border-radius:3px;color:#1565C0;">https://query2.finance.yahoo.com/v7/finance/options/{{symbol}}</code><br>
-        <strong>封装脚本</strong>：<code style="background:#E8F4FD;padding:2px 6px;border-radius:3px;color:#1565C0;">{OPTIONS_CLI}</code><br>
-        <strong>底层字段</strong>：每个 ETF 的 <code style="background:#f5f5f5;padding:2px 4px;">underlying.price</code> / <code style="background:#f5f5f5;padding:2px 4px;">underlying.change_pct</code>（随 options_cli 调用顺带返回，无需额外请求）<br>
-        <strong>调用耗时</strong>：12 个标的顺序请求 × 0.6s 间隔 ≈ 8s（一次拿到底层行情 + 完整期权链，天然支持扩展「期权市场速览」章节）
+        <strong>原始 API</strong>：Yahoo Finance chart API；也支持已有 options_cli JSON。<br>
+        <strong>底层字段</strong>：每个 ETF 的价格和前收计算涨跌幅；缺失行情时明确报错。<br>
+        <strong>抓取方式</strong>：可选 Rust 并发抓取，未安装扩展时使用 Python 顺序请求。
       </p>
     </td>
   </tr>
@@ -314,10 +346,7 @@ def build_html(quotes: list, tencent: dict, *, market_time_utc: str, source_note
   <tr>
     <td style="padding:24px 20px 0;">
       <h2 style="margin:0 0 12px;font-size:16px;color:#1a1a1a;border-left:4px solid #2196F3;padding-left:10px;">③ 一键复刻命令</h2>
-      <pre style="margin:0;padding:12px;background:#1e1e1e;color:#d4d4d4;border-radius:4px;font-family:'Consolas','Courier New',monospace;font-size:12px;line-height:1.6;overflow-x:auto;">"{PYTHON_BIN}" "{OPTIONS_CLI}" \\
-  --symbols XLK,XLC,XLV,XLU,XLF,XLRE,XLB,XLI,XLY,XLP,XLE,SPY \\
-  --delay 0.6 \\
-  --indent 0</pre>
+      <pre style="margin:0;padding:12px;background:#1e1e1e;color:#d4d4d4;border-radius:4px;font-family:'Consolas','Courier New',monospace;font-size:12px;line-height:1.6;overflow-x:auto;">python daily_report/build_yf_sector_heatmap.py</pre>
       <p style="margin:10px 0 0;font-size:11px;color:#999;line-height:1.6;">
         输出 JSON 中每个 ETF 的 <code>underlying_price</code> + <code>underlying_change_pct</code> 即为热力图所需字段。
         本脚本 <code>{os.path.basename(__file__)}</code> 负责调用 + 解析 + 生成 HTML 终稿。
@@ -329,7 +358,7 @@ def build_html(quotes: list, tencent: dict, *, market_time_utc: str, source_note
     <td style="padding:24px 20px;">
       <hr style="border:none;border-top:1px solid #eee;margin:0 0 16px;">
       <p style="margin:0;font-size:11px;color:#999;line-height:1.6;text-align:center;">
-        本演示由 <strong style="color:#2196F3;">Yahoo Finance via options_cli.py</strong> 实时生成 ｜ 仅供数据源验证，不构成投资建议
+        本演示由 <strong style="color:#2196F3;">Yahoo Finance</strong> 生成 ｜ 仅供数据源验证，不构成投资建议
       </p>
     </td>
   </tr>
@@ -346,25 +375,29 @@ def build_html(quotes: list, tencent: dict, *, market_time_utc: str, source_note
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="用 Yahoo Finance (options_cli.py) 复刻 SPDR 行业热力图"
-    )
+    parser = argparse.ArgumentParser(description="用 Yahoo Finance 复刻 SPDR 行业热力图")
     parser.add_argument(
         "output", nargs="?", default="sector_heatmap_yf.html", help="输出 HTML 路径"
     )
     parser.add_argument("--from-json", default=None, help="从已有 JSON 文件加载 options_cli 输出")
+    parser.add_argument("--options-cli", action="store_true", help="使用旧版期权链行情来源")
     parser.add_argument(
         "--tencent-html", default=None, help="用于对比的腾讯自选股邮件 HTML（最近一份日报）"
     )
-    parser.add_argument("--delay", type=float, default=0.6, help="options_cli 调用间隔秒数")
+    parser.add_argument("--delay", type=float, default=0.6, help="Python 回退请求间隔秒数")
     args = parser.parse_args()
 
     if args.from_json:
         with open(args.from_json, encoding="utf-8") as f:
             raw = json.load(f)
         print(f"[load] from {args.from_json}", file=sys.stderr)
-    else:
+        source_note = "Yahoo Finance (saved JSON)"
+    elif args.options_cli:
         raw = fetch_via_options_cli(args.delay)
+        source_note = "Yahoo Finance (options_cli)"
+    else:
+        raw = fetch_via_chart(args.delay)
+        source_note = "Yahoo Finance (chart API)"
 
     try:
         quotes = extract_quotes(raw)
@@ -403,7 +436,7 @@ def main():
         quotes_list,
         tencent,
         market_time_utc=market_time_utc,
-        source_note="Yahoo Finance (经 options_cli.py, 数据时间戳 2026-08-27 收盘)",
+        source_note=source_note,
     )
     with open(out_path, "w", encoding="utf-8") as f:
         f.write(html)

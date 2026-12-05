@@ -13,7 +13,9 @@ REPORT_DIR = ROOT / "daily_report"
 
 
 def load_script(name):
-    spec = importlib.util.spec_from_file_location(name, REPORT_DIR / (name + ".py"))
+    spec = importlib.util.spec_from_file_location(
+        "daily_report." + name, REPORT_DIR / (name + ".py")
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -52,16 +54,85 @@ def test_quote_freshness_uses_market_date_at_runtime(monkeypatch, capsys):
         lambda ts=None: date(2026, 12, 3) if ts is None else actual_market_date(ts),
     )
     monkeypatch.setattr(quotes, "SYMBOLS", [("SPY", "SPY", "sector")])
-    monkeypatch.setattr(quotes.time, "sleep", lambda _: None)
     payload = {
         "timestamp": [previous, stamp],
         "indicators": {"quote": [{"close": [100, 101]}]},
     }
-    monkeypatch.setattr(quotes, "chart", lambda *args: payload)
+    response = {"chart": {"result": [payload]}}
+    monkeypatch.setattr(
+        quotes,
+        "fetch_chart_batch",
+        lambda *args, **kwargs: {"SPY": {"5d": response, "ytd": response}},
+    )
     quotes.main()
     result = json.loads(capsys.readouterr().out)
     assert result["SPY"]["fresh"] is True
     assert result["SPY"]["last_date"] == "2026-12-03"
+
+
+def test_index_batch_preserves_individual_errors(monkeypatch, capsys):
+    indices = load_script("fetch_indices_1d")
+    monkeypatch.setattr(indices, "SYMBOLS", [("SPY", "SPY"), ("QQQ", "QQQ")])
+    response = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {"regularMarketPrice": 101, "previousClose": 100},
+                    "indicators": {"quote": [{"close": [100, 101]}]},
+                }
+            ]
+        }
+    }
+
+    def batch(symbols, ranges, **kwargs):
+        assert symbols == ["SPY", "QQQ"]
+        assert ranges == ["1d", "ytd"]
+        return {
+            "SPY": {"1d": response, "ytd": response},
+            "QQQ": {"1d": {"error": "timeout"}, "ytd": response},
+        }
+
+    monkeypatch.setattr(indices, "fetch_chart_batch", batch)
+    indices.main()
+    result = json.loads(capsys.readouterr().out)
+    assert result["SPY"]["change_pct"] == 1
+    assert "timeout" in result["QQQ"]["error"]
+
+
+def test_heatmap_uses_chart_quotes(monkeypatch):
+    heatmap = load_script("build_yf_sector_heatmap")
+    monkeypatch.setattr(heatmap, "ETF_LIST", [("科技", "XLK")])
+    response = {
+        "chart": {
+            "result": [
+                {
+                    "meta": {
+                        "regularMarketPrice": 105,
+                        "previousClose": 100,
+                        "regularMarketTime": 1735689600,
+                    }
+                }
+            ]
+        }
+    }
+
+    def batch(symbols, ranges, **kwargs):
+        assert (symbols, ranges) == (["XLK"], ["1d"])
+        return {"XLK": {"1d": response}}
+
+    monkeypatch.setattr(heatmap, "fetch_chart_batch", batch)
+    assert heatmap.extract_quotes(heatmap.fetch_via_chart())["XLK"]["change_pct"] == 5
+
+
+def test_daily_vix_delegates_to_canonical_fetcher(monkeypatch):
+    vix = load_script("fetch_vix")
+
+    def run(path, **kwargs):
+        assert Path(path) == ROOT / "fetch_vix.py"
+        return {"fetch_vix": lambda: {"symbol": "^VIX"}}
+
+    monkeypatch.setattr(vix.runpy, "run_path", run)
+    assert vix.fetch_vix() == {"symbol": "^VIX"}
 
 
 @pytest.mark.parametrize(("record_count", "vix_count"), [(2, 0), (2, 1), (1, 1), (2, 2)])

@@ -21,7 +21,7 @@ polars = ["polars>=0.20"]
 
 [tool.setuptools]
 py-modules = ["options_cli", "summarize_polars", "fetch_vix"]
-packages = ["dashboard"]
+packages = ["dashboard", "daily_report"]
 
 [tool.setuptools.package-data]
 dashboard = ["templates/*.html"]

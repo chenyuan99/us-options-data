@@ -4,15 +4,11 @@
 """
 
 import json
-import time
 
-import requests
-
-UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36"
-)
-CHART_URL = "https://query2.finance.yahoo.com/v8/finance/chart/"
+if __package__:
+    from .chart_data import chart_result, fetch_chart_batch
+else:
+    from chart_data import chart_result, fetch_chart_batch
 
 SYMBOLS = [
     ("^DJI", "道琼斯"),
@@ -21,22 +17,13 @@ SYMBOLS = [
     ("^NDX", "纳斯达克100"),
 ]
 
-_session = requests.Session()
-_session.headers.update({"User-Agent": UA})
-
-
-def chart(symbol, rng):
-    resp = _session.get(CHART_URL + symbol, params={"range": rng, "interval": "1d"}, timeout=20)
-    if resp.status_code != 200:
-        raise RuntimeError(f"HTTP {resp.status_code}")
-    return resp.json()["chart"]["result"][0]
-
 
 def main():
     out = {}
+    batch = fetch_chart_batch([tk for tk, _ in SYMBOLS], ["1d", "ytd"], delay=0.3)
     for tk, label in SYMBOLS:
         try:
-            r1 = chart(tk, "1d")
+            r1 = chart_result(batch, tk, "1d")
             meta = r1["meta"]
             price = meta.get("regularMarketPrice")
             prev = meta.get("previousClose") or meta.get("chartPreviousClose")
@@ -46,7 +33,7 @@ def main():
             change = price - prev
             change_pct = change / prev * 100.0
             # ytd base
-            ry = chart(tk, "ytd")
+            ry = chart_result(batch, tk, "ytd")
             base = [c for c in ry["indicators"]["quote"][0]["close"] if c is not None][0]
             ytd_pct = (price / base - 1.0) * 100.0
             out[tk] = {
@@ -59,7 +46,6 @@ def main():
             }
         except Exception as e:
             out[tk] = {"label": label, "error": str(e)}
-        time.sleep(0.3)
     print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
