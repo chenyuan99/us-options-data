@@ -20,7 +20,7 @@ dev = ["ruff>=0.6", "pytest>=8,<9", "flask>=3,<4"]
 polars = ["polars>=0.20"]
 
 [tool.setuptools]
-py-modules = ["options_cli", "summarize_polars"]
+py-modules = ["options_cli", "summarize_polars", "fetch_vix"]
 packages = ["dashboard"]
 
 [tool.setuptools.package-data]
