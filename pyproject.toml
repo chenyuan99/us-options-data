@@ -11,15 +11,20 @@ dependencies = ["requests>=2.31,<3"]
 
 [project.optional-dependencies]
 test = ["pytest>=8,<9"]
+dashboard = ["flask>=3,<4"]
 polars = ["polars>=0.20"]
 dev = ["ruff>=0.6", "pytest>=8,<9"]
 
 [dependency-groups]
-dev = ["ruff>=0.6", "pytest>=8,<9"]
+dev = ["ruff>=0.6", "pytest>=8,<9", "flask>=3,<4"]
 polars = ["polars>=0.20"]
 
 [tool.setuptools]
 py-modules = ["options_cli", "summarize_polars"]
+packages = ["dashboard"]
+
+[tool.setuptools.package-data]
+dashboard = ["templates/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

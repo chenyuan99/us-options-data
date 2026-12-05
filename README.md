@@ -1,5 +1,21 @@
 # US Options Data Fetcher
 
+## Browser dashboard (optional)
+
+The local dashboard uses the same Yahoo Finance fetcher and parser as the CLI.
+It includes an expiration picker, quote and volume summaries, sortable call/put
+tables, and filters for strikes, volume, open interest, IV and moneyness.
+
+```bash
+python -m pip install -e ".[dashboard]"
+python -m dashboard
+```
+
+Open [http://127.0.0.1:5917](http://127.0.0.1:5917). Use
+`python -m dashboard --port 5918` if the default port is occupied.
+The server binds to localhost only; no server is required for CLI use.
+Data is best-effort and may be delayed; missing Greeks are not reliable zeros.
+
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 
 直接从 [Yahoo Finance](https://finance.yahoo.com/) 获取美股期权链数据，输出结构化 JSON 摘要的独立 CLI 工具。
