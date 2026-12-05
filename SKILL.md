@@ -75,3 +75,7 @@ Interpretation reference:
 - If `fetch_vix.py` fails, skip the VIX section and continue with the rest of the task rather than blocking on it.
 
 Read [references/output-fields.md](references/output-fields.md) only when exact field definitions or schema details are needed.
+
+## polars 对照实现（可选）
+
+仓库另提供 `summarize_polars.py`，用 polars 向量化重写了 `summarize_options` 的聚合逻辑，输出字段完全一致，仅作为学习 polars 的对照参考。它不是默认路径：默认仍走 `options_cli.py`（仅依赖 `requests`）。需要时安装 `pip install -e ".[polars]"` 后，`from summarize_polars import summarize_options_polars` 即可调用。
