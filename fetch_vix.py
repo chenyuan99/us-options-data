@@ -8,26 +8,45 @@ fetch_vix.py — 从 Yahoo Finance 获取新鲜 VIX 数据（收盘价+涨跌幅
 """
 
 import json
-import ssl
 import sys
-import urllib.request
 from datetime import datetime, timezone
+
+import requests
+
+try:
+    from us_options_fetch import fetch_chart as _rust_fetch_chart
+except ImportError:
+    _rust_fetch_chart = None
+
+
+def _fetch_vix_chart():
+    if _rust_fetch_chart is not None:
+        try:
+            data = _rust_fetch_chart("^VIX", range="10d", interval="1d", timeout=20.0)
+            if data.get("chart", {}).get("result"):
+                return data
+        except (RuntimeError, ValueError, OSError):
+            pass
+
+    # Requests verifies TLS certificates by default. Do not disable verification.
+    response = requests.get(
+        "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX",
+        params={"range": "10d", "interval": "1d"},
+        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+        timeout=20,
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 def fetch_vix():
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
-    url = "https://query1.finance.yahoo.com/v8/finance/chart/%5EVIX?range=10d&interval=1d"
-    req = urllib.request.Request(
-        url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-    )
-    data = json.loads(urllib.request.urlopen(req, context=ctx, timeout=20).read())
+    data = _fetch_vix_chart()
     res = data["chart"]["result"][0]
     meta = res["meta"]
 
     price = meta.get("regularMarketPrice")
     market_ts = meta.get("regularMarketTime")
+    market_time = None
     if market_ts:
         market_time = datetime.fromtimestamp(market_ts, tz=timezone.utc).strftime(
             "%Y-%m-%d %H:%M UTC"
