@@ -36,6 +36,23 @@ chart = us_options_fetch.fetch_chart("^VIX", range="10d", interval="1d", timeout
 Python Requests with standard TLS verification otherwise. Older native wheels
 without `fetch_chart` continue to work with the fallback.
 
+For the daily market report, rebuild the extension to use the chart batch API:
+
+```python
+batch = us_options_fetch.fetch_chart_batch(
+    ["^DJI", "^GSPC", "SPY", "XLK"],
+    ["5d", "ytd"],
+    max_concurrency=5,
+)
+quote_chart = batch["SPY"]["5d"]
+```
+
+Each symbol/range pair independently returns a raw Yahoo chart response or an
+error dictionary. A single Reqwest client shares connections across the batch;
+Tokio limits in-flight requests and PyO3 releases the GIL during network I/O.
+Transient failures are retried once, but HTTP 429 is returned without an
+immediate retry. Older wheels fall back to Python.
+
 ```python
 import us_options_fetch
 

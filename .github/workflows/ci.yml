@@ -49,3 +49,22 @@ jobs:
 
       - name: Run tests
         run: uv run pytest
+
+  native-chart:
+    name: Rust PyO3 chart smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Set up Python 3.12 and test dependencies
+        run: uv sync --python 3.12 --all-groups
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path rust_fetch/Cargo.toml -- --check
+      - name: Build native wheel
+        working-directory: rust_fetch
+        run: uvx --python 3.12 maturin build --interpreter ../.venv/bin/python --compatibility linux --locked
+      - name: Install and verify native extension
+        run: |
+          uv pip install --python .venv/bin/python rust_fetch/target/wheels/*.whl
+          .venv/bin/python -c "from us_options_fetch import fetch_chart_batch"
+          uv run --no-sync pytest tests/test_native_chart.py
