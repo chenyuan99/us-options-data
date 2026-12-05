@@ -1,4 +1,4 @@
 interface:
   display_name: "US Options Data"
-  short_description: "Fetch and interpret US options-chain data"
-  default_prompt: "Use $us-options-data to fetch and summarize the latest SPY options chain."
+  short_description: "US options chains, VIX and daily market data"
+  default_prompt: "Use $us-options-data to fetch SPY and QQQ options summaries and the latest VIX quote."
