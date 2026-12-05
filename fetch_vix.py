@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 fetch_vix.py — 从 Yahoo Finance 获取新鲜 VIX 数据（收盘价+涨跌幅+近5日走势）
 用途：每日美股日报邮件自动化（腾讯自选股 usVIX 返回陈旧数据，故改用此脚本）
@@ -7,6 +6,7 @@ fetch_vix.py — 从 Yahoo Finance 获取新鲜 VIX 数据（收盘价+涨跌幅
     python fetch_vix.py            # 输出 JSON
     python fetch_vix.py --compact  # 仅输出一行摘要（适合嵌入邮件/日志）
 """
+
 import json
 import ssl
 import sys
@@ -29,7 +29,9 @@ def fetch_vix():
     price = meta.get("regularMarketPrice")
     market_ts = meta.get("regularMarketTime")
     if market_ts:
-        market_time = datetime.fromtimestamp(market_ts, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+        market_time = datetime.fromtimestamp(market_ts, tz=timezone.utc).strftime(
+            "%Y-%m-%d %H:%M UTC"
+        )
 
     # 从日线序列取最近的有效收盘（跳过 None），作为昨收基准
     ts = res.get("timestamp", [])

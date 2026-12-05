@@ -30,3 +30,9 @@ Thumbs.db
 # Test outputs
 test_output/
 output/
+
+# Ruff
+.ruff_cache/
+
+# uv
+uv.lock
